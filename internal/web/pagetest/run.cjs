@@ -1,0 +1,488 @@
+/* Checks the page in a real browser, on simulated data and on a mock of the program.
+   Needs Playwright with its Chromium, which stays outside this project:
+
+     NODE_PATH=/path/to/node_modules node internal/web/pagetest/run.cjs
+
+   SHOTS=/some/folder also saves screenshots there. The script serves the static folder
+   itself on a free port of 127.0.0.1. The parts are independent and run side by side. */
+"use strict";
+const fs = require("fs"), http = require("http"), path = require("path");
+const { chromium } = require("playwright");
+
+const ROOT = path.join(__dirname, "../static");
+const SHOTS = process.env.SHOTS;
+const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+
+const COUGH = 'button[aria-label="Cough, strip 1"]', TALK = 'button[aria-label="Talk, strip 5"]';
+const ENCODER_UP = 'button[aria-label="Encoder up, strip 1"]';
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/* What is held gets a repeated 1 as a sign of life. Most checks are only about pressing and releasing. */
+const isButton = o => (o >= 1036 && o <= 1071) || (o >= 1108 && o <= 1111);
+function withoutRepeats(sensors) {
+  const held = new Set();
+  return sensors.filter(([n, o, v]) => {
+    if (!isButton(o)) return true;
+    const key = n + ":" + o, repeat = v === 1 && held.has(key);
+    if (v) held.add(key); else held.delete(key);
+    return !repeat;
+  });
+}
+
+let browser, address;
+
+async function open(query = "?demo", { mock, clock, ...options } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", ...options });
+  const p = await ctx.newPage();
+  p.errors = []; p.hosts = new Set();
+  p.on("pageerror", e => p.errors.push(e.message));
+  p.on("request", r => p.hosts.add(new URL(r.url()).host));
+  if (mock) await mock.attach(p);
+  if (clock) await p.clock.install();
+  await p.goto(address + query);
+  await p.waitForTimeout(800);
+  p.sensors = () => p.evaluate(() => Axum.sim.log.filter(m => m.t === "sensor").map(m => [m.n, m.o, m.v]));
+  p.sent = async () => withoutRepeats(await p.sensors());
+  p.clear = () => p.evaluate(() => { Axum.sim.log.length = 0; });
+  p.mode = () => p.evaluate(() => document.body.dataset.mode + "/" + document.body.dataset.conn);
+  p.at = async selector => { const r = await p.locator(selector).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+  p.press = async selector => { await p.mouse.move(...await p.at(selector)); await p.mouse.down(); };
+  p.operate = async (word = "demo") => { await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(250); };
+  p.fader = i => p.evaluate(i => +document.querySelectorAll(".fader")[i].getAttribute("aria-valuenow"), i);
+  p.shot = name => SHOTS && p.screenshot({ path: path.join(SHOTS, name + ".png") });
+  return p;
+}
+
+/* Stands in for the program: sends the first messages, then "alive" every 2 seconds until silent is set. */
+class Mock {
+  constructor(first, answer = () => []) { Object.assign(this, { first, answer, got: [], sockets: [], silent: false }); }
+  send(...list) { this.sockets.at(-1).send(JSON.stringify(list)); }
+  sent() { return withoutRepeats(this.got.filter(m => m.t === "sensor").map(m => [m.n, m.o, m.v])); }
+  attach(p) {
+    return p.routeWebSocket("**/ws", ws => {
+      this.sockets.push(ws);
+      const timer = setInterval(() => { if (!this.silent && ws === this.sockets.at(-1)) try { ws.send('[{"t":"alive"}]'); } catch { clearInterval(timer); } }, 2000);
+      timer.unref();
+      ws.onClose(() => clearInterval(timer));
+      ws.onMessage(text => {
+        const msg = JSON.parse(text);
+        this.got.push(msg);
+        const list = msg.t === "operate" ? this.answer(msg) : [];
+        if (list.length) this.send(...list);
+      });
+      this.send(...this.first);
+    });
+  }
+}
+const status = (over = {}) => ({ t: "status", rack: true, operating: false, busy: false, problem: "", ...over });
+const notice = v => ({ t: "notice", v });
+const set = (o, v, n = 1) => ({ t: "set", n, o, v });
+const label = (o, v, n = 1) => ({ t: "label", n, o, v });
+const FADERS = { n: 1, kind: "fader", title: "Modules 1-4", configured: true, top: 0 };
+
+const parts = {
+  async "View only, asking to operate"(check) {
+    const p = await open();
+    check("starts view-only", await p.mode() === "view/ok", await p.mode());
+    await p.press(COUGH); await p.mouse.up();
+    const [x, y] = await p.at(".fader"), before = await p.fader(0);
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 80, { steps: 5 }); await p.mouse.up();
+    await p.focus(".fader"); await p.keyboard.press("ArrowUp");
+    await p.focus(COUGH); await p.keyboard.press("Space");
+    check("button, fader and keys send nothing", same(await p.sensors(), []), await p.sensors());
+    check("fader stays where it is", await p.fader(0) === before);
+    check("the page explains why", /only viewing/.test(await p.innerText("#notice")));
+
+    await p.operate("wrong");
+    check("wrong password: message, still view-only", /not correct/.test(await p.innerText("#ask-error")) && await p.mode() === "view/ok");
+    await p.shot("1440-password");
+    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
+    check("right password: operating", await p.mode() === "operate/ok");
+    check("password is gone from the field", await p.inputValue("#password") === "");
+    await p.shot("1440-operating");
+  },
+
+  async "Press and release"(check) {
+    const p = await open();
+    await p.operate(); await p.clear();
+    await p.press(COUGH); await p.waitForTimeout(60);
+    check("pressed: 1", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await p.mouse.move(700, 450); await p.mouse.up();
+    check("released beside the button: 0", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    const cases = {
+      "window loses focus": () => window.dispatchEvent(new Event("blur")),
+      "page hidden": () => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden; },
+      "page closed (pagehide)": () => window.dispatchEvent(new Event("pagehide")),
+      "pointercancel": () => document.querySelector(".sw.down").dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })),
+      "panel hidden": () => document.querySelector('#toggles button[data-n="5"]').click(),
+    };
+    for (const [name, act] of Object.entries(cases)) {
+      await p.clear(); await p.press(COUGH);
+      await p.evaluate(act); await p.waitForTimeout(40);
+      const sent = await p.sent();
+      await p.mouse.up(); await p.waitForTimeout(40);
+      check(name + ": released, exactly once", same(sent, [[1, 1060, 1], [1, 1060, 0]]) && (await p.sent()).length === 2, await p.sent());
+    }
+    await p.clear(); await p.focus(COUGH); await p.keyboard.down("Space"); await p.keyboard.down("Space");
+    check("a repeating space bar presses once", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await p.keyboard.press("Tab");
+    check("focus moves away with the key down: released", same((await p.sent()).slice(0, 2), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.keyboard.up("Space");
+    await p.clear(); await p.click(ENCODER_UP); await p.waitForTimeout(700);
+    check("encoder: one click is one step", same(await p.sensors(), [[1, 1032, 1]]), await p.sensors());
+  },
+
+  async "Sign of life, refused fader, step that cannot be sent"(check) {
+    const p = await open();
+    await p.operate();
+    await p.evaluate(() => { const s = Axum.sim, send = s.send; window.sends = []; s.send = msg => { if (msg.o === 1060) sends.push([msg.v, performance.now()]); return send.call(s, msg); }; });
+    await p.press(COUGH); await p.waitForTimeout(2100); await p.mouse.up(); await p.waitForTimeout(700);
+    const sends = await p.evaluate(() => sends), values = sends.map(q => q[0]).join(""), gap = Math.max(...sends.slice(1).map((q, i) => q[1] - sends[i][1]));
+    check("held button: pressed, repeated about every half second, one 0 at the end", /^1{3,}0$/.test(values) && gap < 1000, [values, gap]);
+
+    const was = await p.fader(0), [x, y] = await p.at(".fader");
+    await p.evaluate(() => { const s = Axum.sim, sensor = s.sensor; s.sensor = (n, o, v) => { if (o !== 1104) sensor.call(s, n, o, v); }; });
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 60, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
+    const moved = await p.fader(0);
+    await p.waitForTimeout(1200);
+    check("a fader the console does not follow goes back", moved !== was && await p.fader(0) === was, [was, moved, await p.fader(0)]);
+
+    await p.evaluate(() => { window.steps = 0; Axum.sim.send = msg => { if (msg.t === "sensor") steps++; return false; }; });
+    await p.press(ENCODER_UP); await p.waitForTimeout(900);
+    check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => steps) === 1, await p.evaluate(() => steps));
+    await p.mouse.up();
+    check("no errors in the page", !p.errors.length, p.errors);
+  },
+
+  async "Fader"(check) {
+    const p = await open();
+    await p.operate(); await p.clear();
+    const [x, y] = await p.at(".fader"), start = await p.fader(0);
+    await p.mouse.move(x, y + 90); await p.mouse.down(); await p.waitForTimeout(120);
+    check("touched elsewhere: no jump, only touch", same(await p.sent(), [[1, 1108, 1]]) && await p.fader(0) === start, await p.sent());
+    await p.mouse.move(x, y + 100); await p.waitForTimeout(80);
+    const step = start - await p.fader(0);
+    const perPixel = await p.evaluate(() => 1023 / document.querySelector(".track").getBoundingClientRect().height);
+    check("dragging 10 px moves the knob 10 px", Math.abs(step - 10 * perPixel) < 2, [step, perPixel]);
+    const mine = await p.fader(0);
+    await p.evaluate(() => {
+      window.seen = [];
+      const f = document.querySelector(".fader");
+      new MutationObserver(() => seen.push(+f.getAttribute("aria-valuenow"))).observe(f, { attributes: true, attributeFilter: ["aria-valuenow"] });
+      let v = 0;
+      window.inject = setInterval(() => Axum.sim.set(1, 1104, 900 + (v++ % 50)), 20);
+    });
+    await p.waitForTimeout(400);
+    check("incoming values move nothing under the finger", same(await p.evaluate(() => seen), []) && await p.fader(0) === mine, await p.evaluate(() => seen));
+    await p.evaluate(() => document.querySelector(".fader").dispatchEvent(new Event("blur")));
+    check("focus moves to another fader: the finger keeps its hold", await p.locator(".fader.held").count() === 1);
+    await p.mouse.move(x, y + 60, { steps: 12 }); await p.waitForTimeout(80);
+    const seen = await p.evaluate(() => seen);
+    check("dragging keeps following the finger", seen.length > 3 && seen.every((v, i) => !i || v > seen[i - 1]) && Math.abs(seen.at(-1) - mine - 40 * perPixel) < 3, seen);
+    await p.evaluate(() => { clearInterval(inject); Axum.sim.modules[0].pos = 300; Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
+    await p.mouse.up(); await p.waitForTimeout(500);
+    check("after letting go: last position of the console (300)", await p.fader(0) === 300, await p.fader(0));
+    check("touch ends with 0", same((await p.sent()).at(-1), [1, 1108, 0]), (await p.sent()).at(-1));
+    await p.clear(); await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 60, { steps: 60 }); await p.mouse.up(); await p.waitForTimeout(450);
+    const last = (await p.sent()).filter(m => m[1] === 1104).at(-1)[2];
+    check("own movement stays, console and screen agree", last === await p.fader(0) && await p.evaluate(() => Axum.sim.values.get("1:1104")) === last, [last, await p.fader(0)]);
+    await p.clear(); await p.focus(".fader"); await p.keyboard.press("ArrowDown"); await p.waitForTimeout(400);
+    check("arrow key: touch, a step of 8, touch released", same(await p.sent(), [[1, 1108, 1], [1, 1104, last - 8], [1, 1108, 0]]), await p.sent());
+  },
+
+  async "Connection lost while operating"(check) {
+    const p = await open();
+    await p.operate(); await p.clear();
+    await p.press(COUGH); await p.waitForTimeout(50);
+    await p.evaluate(() => Axum.sim.drop(1500)); await p.waitForTimeout(150);
+    check("page reports the loss, button released, operating off", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0, await p.mode());
+    check("switch is blocked", await p.isDisabled("#mode"));
+    check("console has released", await p.evaluate(() => Axum.sim.values.get("1:1060")) === 0);
+    await p.shot("1440-connection-lost");
+    await p.mouse.up(); await p.mouse.down(); await p.mouse.up();
+    await p.waitForTimeout(1700);
+    check("back, view-only", await p.mode() === "view/ok", await p.mode());
+    check("nothing sent afterwards", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+
+    await p.operate();
+    const [x, y] = await p.at(".fader");
+    await p.clear();
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 40, { steps: 4 });
+    await p.evaluate(() => { Axum.sim.drop(600); Axum.sim.modules[0].pos = 222; Axum.sim.set(1, 1104, 222); });
+    const count = (await p.sensors()).length;
+    await p.mouse.move(x, y - 90, { steps: 4 }); await p.waitForTimeout(1200);
+    check("fader held during the loss: then the console's position, nothing sent afterwards", await p.fader(0) === 222 && (await p.sensors()).length === count, [await p.fader(0), count, await p.sensors()]);
+    await p.mouse.up();
+  },
+
+  async "Console lost, taken over"(check) {
+    const p = await open(), start = await p.fader(0);
+    await p.operate(); await p.clear();
+    await p.press(TALK);
+    await p.evaluate(() => Axum.sim.rackLoss(900)); await p.waitForTimeout(150);
+    check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
+    await p.mouse.up(); await p.waitForTimeout(1000);
+    check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
+    await p.operate(); await p.evaluate(() => Axum.sim.takenOver()); await p.waitForTimeout(80);
+    check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
+    await p.click("#mode");
+    check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
+    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
+    check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
+    await p.click("#mode"); await p.waitForTimeout(80);
+    check("switched off by the user: no message", await p.mode() === "view/ok" && await p.isHidden("#notice"));
+    check("no errors, no requests to other hosts", !p.errors.length && p.hosts.size === 1, [p.errors, [...p.hosts]]);
+  },
+
+  async "Two minutes without use"(check) {
+    const p = await open("?demo", { clock: true });
+    await p.clock.runFor(1000); await p.click("#mode"); await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.clock.runFor(300);
+    for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
+      await p.press(selector);
+      await p.clock.runFor(180000);
+      check(what + " held for 3 minutes: still operating, no countdown", await p.mode() === "operate/ok" && await p.innerText("#status-sub") === "You are operating the console", [await p.mode(), await p.innerText("#status-sub")]);
+      await p.mouse.up(); await p.clock.runFor(500);
+    }
+    await p.clock.runFor(95000);
+    check("warns beforehand", /stops in \d+ s/.test(await p.innerText("#status-sub")), await p.innerText("#status-sub"));
+    await p.clock.runFor(27000);
+    check("stops after 2 minutes with a message", await p.mode() === "view/ok" && /nothing was used for 2 minutes/.test(await p.innerText("#notice")), [await p.mode(), await p.innerText("#notice")]);
+  },
+
+  async "Touch screen (1024 x 768)"(check) {
+    const p = await open("?demo", { viewport: { width: 1024, height: 768 }, hasTouch: true });
+    await p.operate(); await p.clear();
+    const cdp = await p.context().newCDPSession(p);
+    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const a = await p.at(COUGH), f = await p.at(".fader >> nth=4");
+    await touch("touchStart", [a]); await touch("touchStart", [a, f]);
+    await touch("touchMove", [a, [f[0], f[1] - 20]]); await touch("touchMove", [a, [f[0], f[1] - 40]]); await p.waitForTimeout(100);
+    const both = await p.sent();
+    check("button held while another finger drags a fader", same(both[0], [1, 1060, 1]) && both.some(m => m[0] === 2 && m[1] === 1104) && !both.some(m => m[1] === 1060 && m[2] === 0), both);
+    await p.shot("1024-operating");
+    await touch("touchCancel", []); await p.waitForTimeout(60);
+    const after = await p.sent();
+    check("touchcancel releases both", after.some(m => same(m, [1, 1060, 0])) && after.some(m => same(m, [2, 1108, 0])), after);
+    const g = await p.at(".fader"), before = [await p.fader(0), await p.fader(4)];
+    await touch("touchStart", [g]); await touch("touchStart", [g, f]);
+    for (let i = 1; i <= 5; i++) await touch("touchMove", [[g[0], g[1] + 8 * i], [f[0], f[1] - 8 * i]]);
+    await p.waitForTimeout(100);
+    const now = [await p.fader(0), await p.fader(4)];
+    check("two faders at the same time, each follows its own finger", now[0] < before[0] && now[1] > before[1], [before, now]);
+    check("dragging does not scroll, zoom or select text", same(await p.evaluate(() => [scrollX, scrollY, visualViewport.scale, String(getSelection())]), [0, 0, 1, ""]));
+    await touch("touchEnd", []);
+    const shown = () => p.evaluate(() => document.querySelectorAll("#toggles [aria-pressed=true]").length);
+    const small = await shown();
+    await p.setViewportSize({ width: 1920, height: 900 });
+    await p.waitForTimeout(100);
+    check("a larger window shows more panels", await shown() > small, small);
+    await p.setViewportSize({ width: 1024, height: 768 });
+    await p.waitForTimeout(100);
+    check("a smaller window shows fewer again", await shown() === small, small);
+    await p.click('#toggles button[data-n="4"]');
+    check("the fourth fader panel replaces the oldest", same(await p.evaluate(() => [...document.querySelectorAll("#toggles [aria-pressed=true]")].map(b => +b.dataset.n)), [2, 3, 4, 5]));
+  },
+
+  async "WebSocket"(check) {
+    const mock = new Mock([{ t: "panels", v: [FADERS] }, label(1056, "PFL"), status(), set(1104, 512)],
+      msg => !msg.v ? [status()] : msg.password !== "x" ? [status(), notice("wrong-password")] : [status({ operating: true })]);
+    const p = await open("", { mock }), { got, sockets } = mock;
+    check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
+    check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
+    await p.operate("x"); got.length = 0;
+    await p.press('button[aria-label="PFL, strip 1"]'); await p.waitForTimeout(50);
+    check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
+    await sockets.at(-1).close(); await p.waitForTimeout(100);
+    check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
+    await p.mouse.up(); await p.waitForTimeout(1200);
+    check("new socket, view-only, nothing sent afterwards", sockets.length === 2 && await p.mode() === "view/ok" && same(mock.sent(), [[1, 1056, 1]]), [sockets.length, got]);
+    await p.operate("x"); await p.press(".fader");
+    await p.waitForTimeout(7000);
+    check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
+    mock.silent = true; await p.waitForTimeout(6800);
+    check("program goes silent: loss reported within 7 s", sockets.length >= 3 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
+    await p.mouse.up();
+    check("no errors", !p.errors.length, p.errors);
+  },
+
+  async "List of panels"(check) {
+    const mock = new Mock([{ t: "panels", v: [] }, status({ rack: false, problem: "searching" })]);
+    const p = await open("", { mock });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(100); };
+    const unknown = i => p.evaluate(i => document.querySelectorAll(".fader")[i].classList.contains("unknown"), i);
+    check("empty list: looking for panels", await p.innerText("#empty") === "Looking for panels on the Axum" && await p.isDisabled("#mode"), await p.innerText("#empty"));
+    await p.shot("1440-no-panels");
+    await send(status({ rack: false, problem: "not-found" }));
+    check("empty list with a code: its sentence", /cannot be reached/.test(await p.innerText("#empty")));
+    await send(status({ rack: false, problem: "something-new" }));
+    check("unknown code: general sentence", /There is a problem/.test(await p.innerText("#empty")), await p.innerText("#empty"));
+    const list = [FADERS, { ...FADERS, n: 2, title: "Modules 5-8", configured: false }];
+    await send({ t: "panels", v: list }, status(), set(1104, 700));
+    check("list comes later: panels are there", await p.isHidden("#empty") && await p.locator(".panel:visible").count() === 2 && await p.fader(0) === 700);
+    check("not set up: title and sentence, no controls", /Modules 5-8[^]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
+    await send(status({ rack: false, problem: "no-connection" })); await send(set(1105, 400));
+    check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
+    await send(status(), set(1104, 650));
+    check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
+    await send({ t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] }, status());
+    check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
+    check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
+    check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
+    check("no errors", !p.errors.length, p.errors);
+  },
+
+  async "Codes, lamps and colours"(check) {
+    let reply = () => [];
+    const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 500), set(1064, 1), set(1072, 1), set(1084, 1), label(1084, "Air")], msg => reply(msg));
+    const p = await open("", { mock });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(60); };
+    const ask = async word => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(80); };
+    const lamp = i => p.evaluate(i => { const e = document.querySelectorAll(".led")[i]; return { text: e.nextSibling.textContent, on: e.classList.contains("on"), color: getComputedStyle(e).backgroundColor }; }, i);
+    const [first, second, fourth] = [await lamp(0), await lamp(1), await lamp(3)];
+    check("lamp without a label is blank but lights up", first.text === "" && first.on, first);
+    check("lamps as on the console: 1, 3 and 4 red, dark when off", first.color === "rgb(255, 43, 35)" && fourth.color === first.color && fourth.text === "Air" && second.color === "rgb(48, 49, 52)", [first, second, fourth]);
+    check("button without a colour from the console: red, as in the original", await p.evaluate(() => document.querySelector('button[aria-label="Button 7, strip 1"]').dataset.color) === "2");
+
+    reply = () => [status()];
+    await ask("x");
+    check("a status without operating is no refusal", await p.innerText("#ask-error") === "" && await p.innerText("#ask-ok") === "Waiting…");
+    for (const [code, words] of [["wrong-password", /not correct/], ["too-soon", /Too soon/], ["no-password", /No password has been set/], ["no-console", /nobody can operate now/], ["brand-new", /was refused/]]) {
+      await send(notice(code));
+      check(`refusal ${code}: its own sentence`, words.test(await p.innerText("#ask-error")), await p.innerText("#ask-error"));
+      if (code !== "brand-new") await ask("x");
+    }
+    reply = msg => msg.takeover ? [status({ operating: true })] : [notice("busy")];
+    await ask("x");
+    check("refusal busy: offers to take over, password stays", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.inputValue("#password") === "x" && await p.evaluate(() => document.activeElement.id) === "ask-ok");
+    await p.click("#ask-ok"); await p.waitForTimeout(80);
+    check("taken over: operating", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
+    await send(notice("taken-over")); await send(status({ busy: true }));
+    check("notice before status: the reason stays", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
+    reply = msg => msg.v ? [status({ operating: true })] : [status()];
+    for (const [code, words] of [["idle", /nothing was used for 2 minutes/], ["changed", /panels on the console have changed/]]) {
+      await ask("x"); await send(status());
+      check(`status before notice ${code}: first only that it ended`, await p.innerText("#notice-text") === "Operating has ended.", await p.innerText("#notice"));
+      await send(notice(code));
+      check(`then the reason ${code}`, words.test(await p.innerText("#notice")), await p.innerText("#notice"));
+    }
+    await ask("x"); mock.got.length = 0;
+    reply = () => [status({ rack: false, problem: "no-connection" })];
+    await send(status({ rack: false, operating: true, problem: "no-connection" }));
+    check("console lost while the program still counts us as operator: the page hands back", await p.mode() === "view/lost" && mock.got.some(msg => msg.t === "operate" && msg.v === false), mock.got);
+    check("no errors", !p.errors.length, p.errors);
+  },
+
+  async "Drawing"(check) {
+    for (const [top, marks] of [[0, "0 5 10 15 20 30 40 50 60 70 ∞"], [10, "+10 +5 0 5 10 20 30 40 50 60 ∞"]]) {
+      const p = await open("?demo&top=" + top);
+      const scale = await p.evaluate(top => {
+        const numbers = [...document.querySelector(".plate").querySelectorAll(".number")].slice(0, 11).map(e => [e.textContent, e.getAttribute("y") - 3.9]);
+        /* The level the page speaks at a mark is the number printed there. At the middle one of
+           the three lines the console's own table is 1 dB lower than the print. */
+        const wrong = numbers.slice(0, -1).map(([text, y]) => [text, Axum.positionToDb((775 - y) / 258 * 1023, top)])
+          .filter(([text, db]) => Math.abs(db - (text[0] === "+" ? +text : -text)) > (+text >= 50 ? 4 : 1.1));
+        return { text: numbers.map(q => q[0]).join(" "), wrong };
+      }, top);
+      check(`scale with ${top} at the top: ${marks}`, scale.text === marks && !scale.wrong.length, scale);
+      const centre = async v => {
+        await p.evaluate(v => Axum.sim.set(1, 1104, v), v); await p.waitForTimeout(250);
+        return p.evaluate(() => { const c = document.querySelector(".fader-cap").getBoundingClientRect(), q = document.querySelector(".plate").getBoundingClientRect(); return (c.top + c.height / 2 - q.top) / q.height * 1024; });
+      };
+      const [high, low] = [await centre(1023), await centre(0)];
+      check("knob runs from 517 to 775", Math.abs(high - 517) < .6 && Math.abs(low - 775) < .6, [high, low]);
+      if (top) continue;
+      check("1440 x 900: four fader panels and the monitor panel without scrolling", await p.evaluate(() => document.querySelectorAll(".drawn:not([hidden])").length === 5 && document.documentElement.scrollWidth <= 1440 && document.documentElement.scrollHeight <= 900));
+      const hits = await p.evaluate(() => {
+        const bad = [];
+        let beside = 0;
+        for (const e of document.querySelectorAll(".drawn:not([hidden]) :is(button, [role=slider])")) {
+          const b = e.getBoundingClientRect();
+          for (const [fx, fy] of [[.5, .5], [.2, .2], [.8, .2], [.2, .8], [.8, .8]]) if (!e.contains(document.elementFromPoint(b.x + b.width * fx, b.y + b.height * fy))) bad.push(e.getAttribute("aria-label"));
+          if (e.classList.contains("sw") && document.elementFromPoint(b.x - 4, b.y + b.height / 2) === e && document.elementFromPoint(b.x + b.width / 2, b.bottom + 4) === e) beside++;
+        }
+        return { bad, beside, all: document.querySelectorAll(".drawn:not([hidden]) .sw").length };
+      });
+      check("every control reacts at its own place, buttons also just beside it", !hits.bad.length && hits.beside === hits.all, hits);
+      const wide = await p.evaluate(() => [...document.querySelectorAll(".drawn:not([hidden]) .sw span")].filter(e => {
+        const text = document.createRange();
+        text.selectNodeContents(e);
+        const t = text.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(), edge = e.parentElement.clientLeft * b.width / e.parentElement.offsetWidth;
+        return t.width && (t.left < b.left + edge || t.right > b.right - edge || t.top < b.top + edge || t.bottom > b.bottom - edge);
+      }).map(e => e.textContent));
+      check("button texts stay on the flat middle of the button", !wide.length, wide);
+    }
+  },
+
+  async "Languages and names"(check) {
+    for (const [locale, word, lang] of [["en-US", "Operating off", "en"], ["fr-FR", "Operating off", "en"], ["nl-BE", "Bediening uit", "nl"]]) {
+      const p = await open("?demo", { locale });
+      check(locale + ": " + word, await p.innerText("#mode-text") === word && await p.evaluate(() => document.documentElement.lang) === lang, await p.innerText("#mode-text"));
+      await p.context().close();
+    }
+    const p = await open();
+    check("both languages have the same texts", await p.evaluate(() => Object.keys(Axum.TEXTS.nl).join() === Object.keys(Axum.TEXTS.en).join()));
+    check("every control has a name", await p.evaluate(() => [...document.querySelectorAll("button, [role=slider], input")].every(e => (e.getAttribute("aria-label") || e.innerText || e.textContent || e.labels?.[0]?.textContent || "").trim())));
+    await p.context().close();
+    const q = await open("?demo&meters=0");
+    check("without a meter panel: no meters on the page", await q.locator(".meters").count() === 0 && await q.locator("#toggles button").count() === 5 && !q.errors.length, q.errors);
+  },
+
+  async "Layouts"(check) {
+    const cases = [[1440, 900, ""], [1024, 768, ""], [1920, 1080, ""], [390, 844, ""], [1440, 900, "&faders=1"], [1024, 768, "&faders=1"], [1440, 900, "&faders=8"], [1024, 768, "&faders=8"], [1920, 1080, "&faders=8"],
+      [1440, 900, "&monitors=0"], [1024, 768, "&faders=8&monitors=0&meters=0"], [1440, 900, "&faders=2&monitors=2"], [1440, 900, "&faders=3&unconfigured=2"], [1440, 900, "&faders=2&top=10"]];
+    await Promise.all([0, 1].map(async half => {
+      for (const [width, height, query] of cases.filter((_, i) => i % 2 === half)) {
+        const p = await open("?demo" + query, { viewport: { width, height } });
+        const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
+        check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
+        await p.shot(width + query.replace(/[&=]/g, "-"));
+        await p.context().close();
+      }
+    }));
+  },
+};
+
+/* On its own, after the rest: the measurement says nothing with other pages at work. */
+const last = {
+  async "Meters"(check) {
+    const p = await open("?demo#toon=1,2,5,6");
+    const gaps = await p.evaluate(() => new Promise(done => {
+      const list = [];
+      let before = performance.now();
+      const frame = now => { list.push(now - before); before = now; if (list.length < 240) requestAnimationFrame(frame); else done(list.slice(5)); };
+      requestAnimationFrame(frame);
+    }));
+    gaps.sort((a, b) => a - b);
+    const slow = gaps[Math.floor(gaps.length * .99)];
+    check(`smooth: 99% of the frames within ${slow.toFixed(1)} ms`, slow < 34, slow);
+    await p.shot("1440-meters");
+  },
+};
+
+(async () => {
+  const began = Date.now();
+  const server = http.createServer((request, response) => {
+    const file = path.join(ROOT, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
+    fs.readFile(file, (error, data) => { response.writeHead(error ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" }); response.end(data); });
+  });
+  await new Promise(done => server.listen(0, "127.0.0.1", done));
+  address = `http://127.0.0.1:${server.address().port}/`;
+  if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+  browser = await chromium.launch();
+
+  let passed = 0, failed = 0;
+  const run = async ([name, part]) => {
+    const lines = [];
+    const check = (what, ok, extra = "") => { if (ok) passed++; else failed++; lines.push((ok ? "  ok    " : "  FAIL  ") + what + (ok ? "" : "  " + JSON.stringify(extra))); };
+    try { await part(check); } catch (error) { check("part stopped", false, error.message); }
+    console.log([name, ...lines].join("\n"));
+  };
+  await Promise.all(Object.entries(parts).map(run));
+  await Promise.all(browser.contexts().map(ctx => ctx.close()));
+  await Promise.all(Object.entries(last).map(run));
+
+  await browser.close();
+  server.close();
+  console.log(`${passed} passed, ${failed} failed, ${((Date.now() - began) / 1000).toFixed(0)} s`);
+  process.exitCode = failed ? 1 : 0;
+})();

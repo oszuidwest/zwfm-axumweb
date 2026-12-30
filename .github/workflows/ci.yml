@@ -1,0 +1,14 @@
+---
+name: CI
+
+"on":
+  push:
+    branches: ['main']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3

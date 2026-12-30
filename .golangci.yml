@@ -1,0 +1,41 @@
+version: "2"
+
+linters:
+  enable:
+    - gocritic
+    - gocyclo
+    - godot
+    - godoclint
+    - dupword
+    - misspell
+    - errorlint
+    - gosec
+    - modernize
+    - nilerr
+    - nolintlint
+    - unparam
+    - unconvert
+    - bodyclose
+  settings:
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - hugeParam # settings are passed once
+        - importShadow # a parameter called panel is clear
+    gocyclo:
+      min-complexity: 25
+    godot:
+      scope: toplevel
+      exclude: ['^ ?SPDX-License-Identifier']
+    gosec:
+      excludes:
+        - G115 # numbers go into and out of messages of a few bytes
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters: [gosec, gocyclo, errcheck, bodyclose]
+      - path: ^lab/ # follows the long switches of the C source
+        linters: [gocyclo]

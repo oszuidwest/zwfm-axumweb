@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Axum</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#cfd1d4">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/panels.css">
+<script defer src="js/objects.js"></script>
+<script defer src="js/texts.js"></script>
+<script defer src="js/store.js"></script>
+<script defer src="js/link.js"></script>
+<script defer src="js/simulator.js"></script>
+<script defer src="js/controls.js"></script>
+<script defer src="js/art.js"></script>
+<script defer src="js/panels.js"></script>
+<script defer src="js/meters.js"></script>
+<script defer src="js/app.js"></script>
+</head>
+<body data-conn="connecting" data-mode="view">
+<header class="bar" id="bar">
+  <h1 translate="no">Axum</h1>
+  <nav id="toggles" data-t-label="showPanels"></nav>
+  <details class="demo" id="demo" hidden>
+    <summary>Demo</summary>
+    <div class="demo-menu">
+      <p data-t="demoText"></p>
+      <button type="button" id="demo-show" data-t="demoShow"></button>
+      <button type="button" id="demo-drop" data-t="demoDrop"></button>
+      <button type="button" id="demo-rack" data-t="demoRack"></button>
+      <button type="button" id="demo-busy" data-t="demoBusy"></button>
+      <p><span data-t="demoPassword"></span> <strong>demo</strong></p>
+    </div>
+  </details>
+  <div class="status" role="status"><strong id="status-main" data-t="connecting"></strong><span id="status-sub" data-t="operatingBlocked"></span></div>
+  <button type="button" class="mode" id="mode" role="switch" aria-checked="false" disabled><i aria-hidden="true"></i><span id="mode-text" data-t="modeOff"></span></button>
+  <div class="notice" id="notice" role="alert" hidden><span id="notice-text"></span><button type="button" id="notice-close" data-t="close"></button></div>
+</header>
+<main>
+  <p id="empty" hidden></p>
+  <div id="panels"></div>
+</main>
+<dialog id="ask" aria-labelledby="ask-title">
+  <form id="ask-form" method="dialog">
+    <h2 id="ask-title" data-t="askTitle"></h2>
+    <p data-t="askText"></p>
+    <p class="warn" id="ask-busy" data-t="askBusy" hidden></p>
+    <label for="password" data-t="password"></label>
+    <input type="password" id="password" name="password" autocomplete="current-password" required aria-describedby="ask-error">
+    <p class="error" id="ask-error" role="alert"></p>
+    <div class="ask-buttons">
+      <button type="button" id="ask-cancel" data-t="cancel"></button>
+      <button type="submit" id="ask-ok" class="primary" data-t="askOk"></button>
+    </div>
+  </form>
+</dialog>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

@@ -1,0 +1,4 @@
+github.com/coder/websocket v1.8.17 h1:nA5x7JVYEZI8GU0EG97skw9fhLA7pmsODOSM8En1JdU=
+github.com/coder/websocket v1.8.17/go.mod h1:slZlZ2RCpBuY7SoXP2ua+STdhFHqyi8S9HbNrP06H18=
+github.com/oszuidwest/mambanet-go v0.0.1 h1:ASb5rC7gkjpS4R1CWnu22jdWfkPeRwk8S2HLSUw/+iE=
+github.com/oszuidwest/mambanet-go v0.0.1/go.mod h1:bV0utA8YS8Nh+Z65r1l3U8qvDMT8+WJQHe9H9yn6lLs=

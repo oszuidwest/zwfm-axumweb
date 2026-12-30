@@ -1,0 +1,181 @@
+"use strict";
+/* Buttons, faders and knobs. Everything that is pressed or held is in one list,
+   so that it can be released in one go. */
+Axum.Controls = class {
+  static SETTLE_MS = 300;        // after letting go: wait for the last echo of the console
+  static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
+  static SEND_MS = 50;           // a fader sends at most 20 times per second
+  static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
+
+  /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
+  constructor({ store, emit, mayOperate, refused }) {
+    Object.assign(this, { store, emit, mayOperate, refused });
+    this.holds = new Map();
+    this.pressed = new Map();                  // held buttons and touched faders: these count as operating
+    setInterval(() => { for (const [n, o] of [...this.pressed.values()]) this.emit(n, o, 1); }, Axum.Controls.REPEAT_MS);
+    const all = () => this.releaseAll();
+    window.addEventListener("blur", all);
+    window.addEventListener("pagehide", all);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) all(); });
+    document.addEventListener("freeze", all);
+  }
+
+  hold(id, end) {
+    if (this.holds.has(id)) return false;
+    if (!this.mayOperate()) { this.refused(); return false; }
+    this.holds.set(id, end);
+    return true;
+  }
+  release(id) {
+    const end = this.holds.get(id);
+    if (!end) return;
+    this.holds.delete(id);
+    end();
+  }
+  releaseAll() { for (const id of [...this.holds.keys()]) this.release(id); }
+
+  /* Shared by everything you can hold: mouse, finger and key always end in release. */
+  bindHold(el, id, { begin, move, key }) {
+    let pointer = null;
+    const free = () => { pointer = null; this.release(id); };
+    el.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || event.ctrlKey || pointer !== null) return;
+      if (!begin(event)) return;
+      pointer = event.pointerId;
+      try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }
+    });
+    if (move) el.addEventListener("pointermove", event => { if (event.pointerId === pointer && this.holds.has(id)) move(event); });
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      el.addEventListener(type, event => { if (event.pointerId === pointer) free(); });
+    }
+    /* Only for a key: a tap with a second finger moves the focus while the first one still holds. */
+    el.addEventListener("blur", () => { if (pointer === null) free(); });
+    el.addEventListener("keydown", event => { if (!event.metaKey && !event.ctrlKey && !event.altKey && key(event)) event.preventDefault(); });
+    el.addEventListener("keyup", event => { if (pointer === null) free(); if (event.key === " ") event.preventDefault(); });
+    for (const type of ["contextmenu", "dragstart"]) el.addEventListener(type, event => event.preventDefault());
+  }
+
+  /* Button: 1 when pressed, 0 when released. */
+  button(el, n, o) {
+    const id = n + ":" + o;
+    const press = () => {
+      if (!this.hold(id, () => { this.pressed.delete(id); el.classList.remove("down"); this.emit(n, o, 0); })) return false;
+      this.pressed.set(id, [n, o]);
+      el.classList.add("down");
+      this.emit(n, o, 1);
+      return true;
+    };
+    this.bindHold(el, id, {
+      begin: press,
+      key: event => {
+        if (event.key !== " " && event.key !== "Enter") return false;
+        if (!event.repeat) press();
+        return true;
+      },
+    });
+  }
+
+  /* Plus or minus of an encoder: one step, repeated while held. */
+  stepper(el, n, o, direction) {
+    const id = `${n}:${o}:${direction}`;
+    const press = () => {
+      let timer = 0;
+      if (!this.hold(id, () => { clearTimeout(timer); el.classList.remove("down"); })) return false;
+      const step = delay => { if (this.emit(n, o, direction) && this.holds.has(id)) timer = setTimeout(step, delay, 100); };
+      el.classList.add("down");
+      step(450);
+      return true;
+    };
+    this.bindHold(el, id, {
+      begin: press,
+      key: event => {
+        if (event.key !== " " && event.key !== "Enter") return false;
+        if (!event.repeat) press();
+        return true;
+      },
+    });
+  }
+
+  /* Fader or knob, 0-1023. Dragging is relative: a touch alone changes nothing.
+     While someone holds it, an incoming value does not move it. If the console does not
+     confirm a movement, for example because the user level forbids it, it goes back. */
+  slider(el, n, o, { touch, travel, paint, describe }) {
+    const id = n + ":" + o;
+    let position, confirmed, held = false, settling = 0, newer = null, unconfirmed = false;
+    let from = null, wanted = null, timer = 0, sentAt = 0;
+
+    const show = value => {
+      position = value;
+      paint(value);
+      el.classList.toggle("unknown", value === undefined);
+      if (value === undefined) { el.removeAttribute("aria-valuenow"); el.setAttribute("aria-valuetext", Axum.t("unknown")); return; }
+      el.setAttribute("aria-valuenow", value);
+      el.setAttribute("aria-valuetext", describe(value));
+    };
+    const settle = () => {
+      clearTimeout(settling); settling = 0;
+      if (newer !== null) show(newer.value);
+      newer = null;
+    };
+    const giveUp = () => {
+      if (unconfirmed && confirmed !== undefined) { this.store.remember(n, o, confirmed); show(confirmed); }
+      unconfirmed = false;
+      settle();
+    };
+    this.store.watch(n, o, raw => {
+      const value = Number.isFinite(raw) ? Math.max(0, Math.min(1023, Math.round(raw))) : undefined;
+      confirmed = value; unconfirmed = false;
+      if (held || settling) newer = { value }; else show(value);
+    });
+
+    const flush = () => {
+      clearTimeout(timer); timer = 0;
+      if (wanted === null) return;
+      sentAt = performance.now();
+      if (this.emit(n, o, wanted)) { this.store.remember(n, o, wanted); newer = null; }
+      unconfirmed = true;
+      wanted = null;
+    };
+    const moveTo = value => {
+      value = Math.max(0, Math.min(1023, Math.round(value)));
+      if (value === position) return;
+      show(value);
+      wanted = value;
+      timer ||= setTimeout(flush, Math.max(0, sentAt + Axum.Controls.SEND_MS - performance.now()));
+    };
+    const grab = () => {
+      if (settling) settle();
+      if (position === undefined) return false;
+      const ok = this.hold(id, () => {
+        flush();
+        held = false; from = null;
+        el.classList.remove("held");
+        if (touch) { this.pressed.delete(id); this.emit(n, touch, 0); }
+        settling = setTimeout(() => {
+          if (unconfirmed) settling = setTimeout(giveUp, Axum.Controls.CONFIRM_MS - Axum.Controls.SETTLE_MS); else settle();
+        }, Axum.Controls.SETTLE_MS);
+      });
+      if (!ok) return false;
+      held = true;
+      el.classList.add("held");
+      if (touch) { this.pressed.set(id, [n, touch]); this.emit(n, touch, 1); }
+      return true;
+    };
+
+    this.bindHold(el, id, {
+      begin: event => {
+        if (!grab()) return false;
+        from = { y: event.clientY, position, travel: travel() };
+        return true;
+      },
+      move: event => moveTo(from.position + (from.y - event.clientY) / from.travel * 1023),
+      /* No Home and End on purpose: one key must not close or fully open a fader at once. */
+      key: event => {
+        const step = { ArrowUp: 8, ArrowRight: 8, ArrowDown: -8, ArrowLeft: -8, PageUp: 64, PageDown: -64 }[event.key];
+        if (!step || from) return Boolean(step);
+        if (held || grab()) moveTo(position + step);
+        return true;
+      },
+    });
+  }
+};
