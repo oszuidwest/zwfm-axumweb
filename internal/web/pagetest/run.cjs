@@ -91,6 +91,7 @@ class Mock {
 }
 const status = (over = {}) => ({ t: "status", rack: true, operating: false, busy: false, problem: "", ...over });
 const notice = v => ({ t: "notice", v });
+const me = (over = {}) => ({ t: "me", name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false, ...over });
 const set = (o, v, n = 1) => ({ t: "set", n, o, v });
 const label = (o, v, n = 1) => ({ t: "label", n, o, v });
 const FADERS = { n: 1, kind: "fader", title: "Modules 1-4", configured: true, top: 0 };
@@ -431,7 +432,6 @@ const parts = {
   },
 
   async "Who is looking"(check) {
-    const me = (over = {}) => ({ t: "me", name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false, ...over });
     const mock = new Mock([me(), { t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
     const attach = async p => {
       await mock.attach(p);
@@ -514,6 +514,10 @@ const parts = {
     const again = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
     await other.goto(program.address + "login");
     check("the login page in another tab: this page loads again", await again && await p.inputValue("#station") === "Radio Twee");
+    const mock = new Mock([me({ role: "watch" }), { t: "panels", v: [FADERS] }, status()]);
+    const elsewhere = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
+    await mock.attach(other); await other.goto(program.address);
+    check("somebody who is no manager in another tab: this page loads again", await elsewhere);
 
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));

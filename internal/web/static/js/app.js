@@ -97,6 +97,7 @@
     $("me").hidden = false;
     $("me").querySelector("summary").textContent = me.name;
     $("to-manage").hidden = me.role !== "manage";
+    if (me.role !== "manage") new BroadcastChannel("axumweb").postMessage("no manager");   // closes a management page in another tab
     $("logout").hidden = me.demo;
     $("title").textContent = me.station || "Axum";
     document.documentElement.style.setProperty("--brand", me.color);   // only next to the name of the station
