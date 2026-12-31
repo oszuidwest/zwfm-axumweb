@@ -708,10 +708,7 @@ func TestSilence(t *testing.T) {
 		{"no engine, others every 30 seconds", map[int]mambanet.Message{3: other, 33: other}, 98},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-			if err != nil {
-				t.Fatal(err)
-			}
+			b := unconnected(t)
 			start := time.Now()
 			b.connected, b.heard = true, start
 			for second := range 200 {
