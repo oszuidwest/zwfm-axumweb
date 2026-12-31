@@ -280,7 +280,7 @@
     $("mode").disabled = !live() || !panels.length;
     $("mode").setAttribute("aria-checked", String(on));
     write($("mode-text"), t(on ? "modeOn" : "modeOff"));
-    Axum.meters.run(live() && panels.some(p => p.kind === "meter" && order.includes(p.n)));
+    Axum.meters.run(live() && !store.fresh && panels.some(p => p.kind === "meter" && order.includes(p.n)));
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
 
