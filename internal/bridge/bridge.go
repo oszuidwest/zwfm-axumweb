@@ -66,7 +66,7 @@ type Config struct {
 // PanelConfig is one software panel. The console keeps its assignments per kind,
 // unique id and firmware version, so these must be the ones known to the console.
 type PanelConfig struct {
-	Kind     string // "fader" or "monitor"
+	Kind     string // "fader", "monitor" or "meter"
 	Unique   uint16 // unique id, the same as that of the hardware panel
 	Firmware byte   // major version
 	Title    string // for the page
@@ -92,7 +92,6 @@ func newParent() *mambanet.Node {
 type node struct {
 	mambanet.Node
 	panel Panel
-	kind  panel.Kind
 	// ready tells that the engine has loaded this panel. Until then it ignores
 	// everything the panel sends, also when the address is already valid.
 	ready   bool
@@ -113,8 +112,8 @@ func (n *node) addressed() bool {
 // mSensorDataResponse).
 func (n *node) operation(number uint16, value int) (mambanet.Message, error) {
 	i := int(number) - mambanet.FirstObject
-	if i < 0 || i >= len(n.Objects) {
-		return mambanet.Message{}, fmt.Errorf("object %d does not exist", number)
+	if i < 0 || i >= len(n.Objects) || panel.Hidden(n.panel.Kind, number) {
+		return mambanet.Message{}, fmt.Errorf("object %d cannot be operated", number)
 	}
 	var v mambanet.Value
 	switch r := n.Objects[i].Sensor; r.Type {
@@ -214,7 +213,6 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 func newNode(number int, p PanelConfig, kind panel.Kind) *node {
 	return &node{
 		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top},
-		kind:   kind,
 		values: map[uint16]any{}, faders: map[uint16]int{}, pressed: map[uint16]bool{}, held: map[uint16]bool{},
 		Identity: mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique},
 		Parent:   parentIdentity, Description: kind.Description, Name: cmp.Or(p.Name, p.Title),
@@ -528,7 +526,7 @@ func (b *Bridge) known() []Update {
 // shows that the engine has loaded the panel.
 func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 	n.ready = true
-	if n.kind.Private(number) {
+	if panel.Hidden(n.panel.Kind, number) {
 		return
 	}
 	value, err := decode(v)
@@ -615,8 +613,6 @@ func (b *Bridge) Sensor(panel int, object uint16, value float64) error {
 		return errors.New("the panels cannot be used now")
 	case !n.ready:
 		return fmt.Errorf("console has not loaded panel %d yet", panel)
-	case n.kind.Private(object):
-		return fmt.Errorf("object %d cannot be operated", object)
 	case value != math.Trunc(value) || math.Abs(value) > math.MaxInt16:
 		return fmt.Errorf("value of object %d is not a valid number", object)
 	}

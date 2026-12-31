@@ -43,7 +43,7 @@ func TestTablesEqualOriginal(t *testing.T) {
 		if !ok {
 			t.Fatalf("no table for %v", id)
 		}
-		if id.firmware == 1 && kind.Private(number) {
+		if id.firmware == 1 && Hidden(id.kind, number) {
 			// Version 1 of the original leaves out an argument here and announces
 			// whatever is in memory. These objects are never used.
 			continue
@@ -102,11 +102,16 @@ func TestLookup(t *testing.T) {
 	}
 }
 
-func TestPrivateCoversExactlyTheCardObjects(t *testing.T) {
-	for _, k := range []Kind{fader(), monitor(), meter()} {
+func TestHidden(t *testing.T) {
+	for name, k := range map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()} {
 		for i, o := range k.Objects {
-			if got, want := k.Private(mambanet.FirstObject+uint16(i)), strings.HasPrefix(o.Description, "Chipcard"); got != want {
-				t.Errorf("product %d %q: private %v", k.Product, o.Description, got)
+			hidden := Hidden(name, mambanet.FirstObject+uint16(i))
+			if name == "meter" { // nothing on it can be operated
+				if o.Sensor.Type != mambanet.NoData && !hidden {
+					t.Errorf("%q of the meter panel can be operated", o.Description)
+				}
+			} else if hidden != strings.HasPrefix(o.Description, "Chipcard") {
+				t.Errorf("%s %q: hidden %v", name, o.Description, hidden)
 			}
 		}
 	}
