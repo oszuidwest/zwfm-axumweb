@@ -290,6 +290,7 @@ func TestStatus(t *testing.T) {
 	s := open(t)
 	stranger := s.enter(t, entra.Person{})
 	for state, want := range map[bridge.State]string{
+		{}:                         `{"console":false,"problem":"","version":"dev"}`, // for a moment at the start
 		{Rack: true}:               `{"console":true,"problem":"","version":"dev"}`,
 		{Problem: "no-connection"}: `{"console":false,"problem":"no-connection","version":"dev"}`,
 	} {
