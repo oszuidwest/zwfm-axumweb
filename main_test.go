@@ -354,15 +354,15 @@ func TestAddressChanges(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, change, value, want string }{
-		{"complete", "", "", ""},
-		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", ""},
-		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", ""},
-		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443?", ""},
-		{"the same without encryption", "AXUMWEB_URL", "http://localhost:80", ""},
+		{"complete", "", "", "https://axum.example.org"},
+		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", "http://localhost:8094"},
+		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", "https://axum.example.org"},
+		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443?", "https://axum.example.org"},
+		{"the same without encryption", "AXUMWEB_URL", "http://localhost:80", "http://localhost"},
 		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
-		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", ""},
+		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", "https://axum.example.org"},
 		{"IP address", "AXUMWEB_URL", "http://192.0.2.10:8094", "https"},
 		{"with a path", "AXUMWEB_URL", "https://example.org/axum", "https"},
 		{"no scheme", "AXUMWEB_URL", "axum.example.org", "https"},
@@ -378,8 +378,8 @@ func TestLoadConfig(t *testing.T) {
 			}
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
-			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || !slices.Contains([]string{"https://axum.example.org", "http://localhost:8094", "http://localhost"}, cfg.login.URL.String()) || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+			if strings.Contains(tt.want, "://") { // the address of the page
+				if err != nil || cfg.listen != defaultListen || cfg.login.URL.String() != tt.want || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

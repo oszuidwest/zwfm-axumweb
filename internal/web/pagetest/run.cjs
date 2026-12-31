@@ -461,15 +461,17 @@ const parts = {
       logins: [{ time: "2026-01-02T10:00:00Z", name: "Boss <b>", email: "boss@example.org" }],
     };
     const sent = [];
-    let refuse = 0;
-    const attach = p => p.route("**/api/manage**", route => {
+    let refuse = 0, wait = 0;
+    const attach = p => p.route("**/api/manage**", async route => {
       const r = route.request();
       if (r.method() === "PATCH") {
         sent.push([new URL(r.url()).pathname, r.postDataJSON()]);
         if (refuse) return route.fulfill({ status: refuse });
-        if (r.url().endsWith("/settings")) Object.assign(data.settings, r.postDataJSON()); else Object.assign(data.users[1], r.postDataJSON());
+        if (r.url().endsWith("/settings")) Object.assign(data.settings, Object.fromEntries(Object.entries(r.postDataJSON()).map(([k, v]) => [k, v.trim()]))); else Object.assign(data.users[1], r.postDataJSON());
       }
-      return route.fulfill({ json: data });
+      const body = JSON.stringify(data);
+      await new Promise(done => setTimeout(done, wait));
+      return route.fulfill({ contentType: "application/json", body });
     });
     const p = await open("manage.html", { mock: { attach } });
     const role = p.locator("#users select").nth(1);
@@ -487,6 +489,12 @@ const parts = {
     await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await p.waitForTimeout(100);
     await p.fill("#station", "Radio Three"); await p.click("#settings button"); await p.waitForTimeout(100);
     check("a field put back as it was is not sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Three" }]) && await p.inputValue("#console") === "192.0.2.2", sent);
+    await role.focus(); await role.selectOption("manage"); await p.waitForTimeout(100);
+    check("the focus stays on the role", await role.evaluate(e => e === document.activeElement && e.value === "manage"));
+    wait = 300;
+    await p.fill("#station", " Radio Four "); await p.click("#settings button"); await p.fill("#console", "192.0.2.3"); await p.waitForTimeout(400);
+    check("typed during a save: stays", await p.inputValue("#station") === "Radio Four" && await p.inputValue("#console") === "192.0.2.3", [await p.inputValue("#station"), await p.inputValue("#console")]);
+    wait = 0;
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
     check("refused: says so and keeps what was typed", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "not good", [await p.innerText("#message"), await p.inputValue("#console")]);

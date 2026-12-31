@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -147,7 +148,7 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	if len(d.Logins) != 2 || d.Logins[0].Email != viewer.Account || d.Logins[1].Email != boss.Account {
 		t.Errorf("history in the file: %+v", d.Logins)
 	}
-	if info, err := os.Stat(s.file); err != nil || info.Mode().Perm() != 0o600 {
+	if info, err := os.Stat(s.file); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Errorf("file: %v, %v", info.Mode(), err)
 	}
 }
