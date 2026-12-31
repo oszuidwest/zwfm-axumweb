@@ -12,7 +12,7 @@
   let held;                                    // the last answer
   async function ask(path = "", change) {
     const answer = await fetch("/api/manage" + path, change && { method: "PATCH", body: JSON.stringify(change) }).catch(() => null);
-    if (answer?.status === 401) return location.replace("/login");
+    if ([401, 403].includes(answer?.status)) return location.replace("/");   // logged out, or no manager
     if (answer?.ok) held = await answer.json();
     if (held) show(held);                      // also after a refusal: the role that holds
     if (answer?.ok && path === "/settings") $("settings").reset();
@@ -62,6 +62,6 @@
     const changed = [...event.target.querySelectorAll("input")].filter(i => i.value !== i.defaultValue);
     ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.value === NO_COLOR ? "" : i.value])));
   };
-  document.onvisibilitychange = () => { if (!document.hidden) ask(); };   // somebody may have logged out in another tab
+  document.onvisibilitychange = () => { if (!document.hidden) ask(); };   // somebody else may have logged in, in another tab
   ask();
 }
