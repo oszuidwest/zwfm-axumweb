@@ -38,7 +38,7 @@ func (s *Server) join(c *client) bool {
 	c.follow(s.source)
 	if s.operator != nil {
 		for k := range s.operator.pressed {
-			c.setTouch(k, touch{true, s.operator.user.Name})
+			c.setTouch(k, true, s.operator.user.Name)
 		}
 	}
 	s.tellPeople()
@@ -81,7 +81,7 @@ func (s *Server) tellPeople() {
 func (s *Server) showTouch(k key, held bool) {
 	for c := range s.clients {
 		if c != s.operator {
-			c.setTouch(k, touch{held, s.operator.user.Name})
+			c.setTouch(k, held, s.operator.user.Name)
 		}
 	}
 }

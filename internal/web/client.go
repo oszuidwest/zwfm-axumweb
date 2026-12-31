@@ -47,13 +47,7 @@ type client struct {
 	notice    string // code for this browser only, sent once
 	statusDue bool
 	sets      map[key]any
-	touches   map[key]touch
-}
-
-// touch tells that somebody holds a control, or has just let go of it or used it.
-type touch struct {
-	held bool
-	name string
+	touches   map[key]touchMessage
 }
 
 // follow subscribes to a source and forgets everything of the previous one.
@@ -140,10 +134,10 @@ func (c *client) setPeople(people []visitor) {
 }
 
 // setTouch tells the browser what somebody else does with a control.
-func (c *client) setTouch(k key, t touch) {
+func (c *client) setTouch(k key, held bool, name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.touches[k] = t
+	c.touches[k] = touchMessage{"touch", k.panel, k.object, held, name}
 	c.signal()
 }
 
@@ -201,8 +195,8 @@ func (c *client) take() []any {
 	for k, v := range c.sets {
 		messages = append(messages, valueMessage{"set", k.panel, k.object, v})
 	}
-	for k, t := range c.touches {
-		messages = append(messages, touchMessage{"touch", k.panel, k.object, t.held, t.name})
+	for _, t := range c.touches {
+		messages = append(messages, t)
 	}
 	clear(c.sets)
 	clear(c.touches)

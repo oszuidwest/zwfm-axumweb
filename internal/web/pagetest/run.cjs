@@ -507,10 +507,11 @@ const parts = {
     await p.shot("people-1440");
     await send(people(eva, tom));
     check("somebody leaves while the list is open", await p.isVisible("#people-list") && await p.locator("#people-list li").count() === 2);
-    await p.click("#people summary");
+    await send(people(tom), status()); await send(people(eva, tom), status({ busy: true }));
+    check("the list stays closed when someone returns", await p.isHidden("#people-list"));
 
     const FADER = "fader-cap", PFL = "PFL, strip 1";
-    await send(touch(1108, true), touch(1104, false));
+    await send(touch(1108, true), set(1104, 600));
     check("a held fader has the name on its knob", same(await tags(), [[FADER, "Eva"]]), await tags());
     await p.waitForTimeout(1100);
     check("and keeps it as long as it is held", same(await tags(), [[FADER, "Eva"]]), await tags());
@@ -547,7 +548,7 @@ const parts = {
     await send(people(person("Eva"), { ...tom, operating: true }), status({ busy: true }));
     check("yourself in another browser: not your own name", await p.innerText("#status-sub") === "Another browser is operating", await p.innerText("#status-sub"));
 
-    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, true, 1, long), touch(1081, true, 2, long));
+    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, true, 1, long), touch(1081, false, 2, long));
     check("a fader and a knob at the same time", same((await tags()).map(q => q[1]), [long, long]), await tags());
     await send(touch(1040, true, 1, long), touch(1055, true, 1, long));
     const cut = await p.evaluate(() => [...document.querySelectorAll("[data-by]")].filter(e => {
@@ -572,14 +573,14 @@ const parts = {
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
     const busy = new Mock([me({ role: "operate" }), people(tom), { t: "panels", v: list }, status()], () => [people({ ...tom, operating: true }), status({ operating: true })]);
-    const q = await open("", { mock: busy, viewport: { width: 1366, height: 768 } });
+    const q = await open("#toon=1,2,3,4,5,6", { mock: busy, viewport: { width: 1366, height: 768 } });
     await q.operate();
     const places = () => q.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) button, #toggles button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
     const alone = await places();
     busy.send(people(person(long), person("Lisa"), { ...tom, operating: true })); await q.waitForTimeout(150);
     const together = await places();
     busy.send(people({ ...tom, operating: true })); await q.waitForTimeout(150);
-    check("somebody comes and goes while you operate: every button stays where it is", alone.length > 500 && together === alone && await places() === alone && !q.errors.length, q.errors);
+    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone && !q.errors.length, q.errors);
   },
 
   async "Management page"(check) {

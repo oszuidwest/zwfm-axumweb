@@ -122,7 +122,7 @@ Axum.Controls = class {
      confirm a movement, for example because the user level forbids it, it goes back. */
   slider(el, n, o, { touch, cap = el, travel, paint, describe }) {
     const id = n + ":" + o;
-    this.mark(cap, n, o, touch);
+    this.mark(cap, n, touch ?? o);
     let position, confirmed, held = false, settling = 0, newer = null, unconfirmed = false;
     let from = null, wanted = null, timer = 0, sentAt = 0;
 

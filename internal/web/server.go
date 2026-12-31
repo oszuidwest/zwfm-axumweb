@@ -217,7 +217,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		me:      s.who(user),
 		meDue:   true,
 		sets:    map[key]any{},
-		touches: map[key]touch{},
+		touches: map[key]touchMessage{},
 	}
 	if !s.join(c) {
 		return

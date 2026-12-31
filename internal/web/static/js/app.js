@@ -103,6 +103,7 @@
     /* Alone: nothing to see, but the button keeps its place. Otherwise the panels would move under the hand of
        whoever operates when somebody else comes or goes. */
     $("people").classList.toggle("alone", list.length < 2);
+    if (list.length < 2) $("people").open = false;
     $("people").classList.toggle("operated", Boolean(state.operator));
     $("people-count").textContent = t("people", { count: list.length });
     $("people-list").replaceChildren(...list.map(p => {
