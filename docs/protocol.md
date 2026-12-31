@@ -11,7 +11,8 @@ The protocol itself is in [mambanet-go](https://github.com/oszuidwest/mambanet-g
 | `internal/panel` | object tables of the panels | `mambanet` |
 | `internal/discover` | reads from the console's database which panels there are | nothing else |
 | `internal/bridge` | the one connection to the console (UDP), the nodes and the last known state | `mambanet`, `panel` |
-| `internal/web` | HTTP, WebSocket, who operates, releasing buttons | `access`, and the interface `Surface` below |
+| `internal/access` | login with Microsoft, roles, the settings of a manager and their file | nothing else |
+| `internal/web` | HTTP, WebSocket, who operates, releasing buttons, the management page | `access`, and the interface `Surface` below |
 | `lab/rack` | a fake console for tests and for `-demo` | only the codec of `mambanet` |
 
 `lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides.
@@ -90,13 +91,14 @@ The bridge remembers which buttons (State sensors with value 1) are still presse
 
 ## WebSocket
 
-Address `/ws`, only with the session of somebody who is logged in; without one the answer is 401. The program always sends a JSON list of messages per frame, the browser always one message per frame.
+Address `/ws`. Without the session of somebody who is logged in, the program closes the connection at once with code 4401, and the page goes to the login. It does the same when a session ends. The program always sends a JSON list of messages per frame, the browser always one message per frame.
 
 Program to browser:
 
 | Message | Meaning |
 | --- | --- |
-| `{"t":"panels","v":[{"n":1,"kind":"fader","title":"Modules 1-4","configured":true,"top":0}]}` | first message after connecting |
+| `{"t":"me","name":"Robin","role":"operate","station":"Radio Example","color":"#1f56c8","demo":false}` | first message after connecting, and again when one of these changes: who is looking and with which role, and the name and colour of the station. `demo`: there is no login |
+| `{"t":"panels","v":[{"n":1,"kind":"fader","title":"Modules 1-4","configured":true,"top":0}]}` | the panels, after `me` |
 | `{"t":"label","n":1,"o":1056,"v":"PFL"}` | fixed text of a button, after `panels` |
 | `{"t":"status","rack":true,"operating":false,"busy":false,"problem":""}` | after a change; quick changes are combined. `operating`: this browser operates. `busy`: another browser operates. `problem`: empty or a code, see below |
 | `{"t":"set","n":1,"o":1104,"v":512}` | value from the console, a number or a text |
@@ -139,7 +141,7 @@ Rules:
 - Operating ends after 2 minutes without a `sensor`, and when the connection is lost. A pressed button counts as operating.
 - After a new `panels` message, all labels and values follow again.
 - A browser that stops answering is released within 10 seconds.
-- The program checks every few seconds whether the person behind a connection may still watch and operate. Somebody who was blocked or logged out is disconnected; without the right to operate, operating ends with `no-right`.
+- The program checks every few seconds whether the person behind a connection may still watch and operate. Somebody who was blocked or logged out is disconnected with code 4401; without the right to operate, operating ends with `no-right`. A new role follows in a `me` message, so the page needs no other source for who is looking.
 - The card objects of the monitor panel (1086 to 1088) never go to the browser or the log.
 
 ## Login, rights and settings
@@ -153,9 +155,16 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | Address | Who | What |
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
-| `GET /`, `/ws`, `/api/me` | everybody who is logged in | the page, the console, your own name and role |
-| `GET /api/manage` | managers | settings, people and login history |
-| `PATCH /api/manage/settings` | managers | `{"console":"192.0.2.10","station":"Radio Example","color":"#1f56c8"}` |
-| `PATCH /api/manage/users/{id}` | managers | `{"role":"watch","blocked":false}`; the roles are `watch`, `operate` and `manage` |
+| `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
+| `GET /manage` | managers | the management page: settings, people and login history |
+| `POST /manage/settings/{name}` | managers | `value=192.0.2.10` for `console`, `value=Radio Example` for `station`, `value=#1f56c8` for `color` |
+| `POST /manage/people/{id}/role` | managers | `value=watch`, `operate` or `manage` |
+| `POST /manage/people/{id}/blocked` | managers | `value=true` or `false` |
 
-What a change leaves out stays as it is. Every address answers only under the host name of `AXUMWEB_URL`, and changes from the page of another site are refused.
+The program fills in the login and the management page itself (`internal/web/pages`); the management page holds no state of its own and needs no script to work. Every form on it sends one value to the address of that value, so a change cannot touch anything else. The answer sends the browser back to `/manage`: to the place of the change, such as `/manage#people/{id}/role`, or with `?problem=invalid` or `?problem=failed`. The page it then gets shows everything as it is at that moment.
+
+Whether the maker of a change is a manager is decided in the store, in the same step as the change itself. Changes from the page of another site are refused.
+
+The address of the page is no setting. The program sends people back from Microsoft to `https://` plus the host name that their browser asked for, and Microsoft only accepts the redirect URIs that are registered with the application. The cookies carry the `__Host-` prefix, so a browser returns them to that host name only. Only a browser on the computer itself, at `localhost` or a loopback address, goes without https.
+
+A new address is one line in `routes` of `internal/web`, in the group that says who may have it: without a login, logged in, or managers.

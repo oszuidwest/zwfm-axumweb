@@ -18,14 +18,15 @@ Open http://127.0.0.1:8094. This is a simulated console inside the program; noth
 
 You need an address with https for the page, such as `https://axum.example.org`, and an organization in Microsoft Entra ID.
 
-1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret.
+1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret. People can log in at the addresses that have a redirect URI there, and nowhere else.
 2. Set the variables below and start the program on a computer that can reach the console.
-3. Let your reverse proxy or tunnel send the https address to `http://127.0.0.1:8094`. It must pass the host name on unchanged.
+3. Let your reverse proxy or tunnel send the https address to `http://127.0.0.1:8094`. It must pass the host name on unchanged, because the program sends people back from Microsoft to the name that their browser asked for.
 4. Log in as the first manager, open *Manage* and fill in the address of the console.
+
+To try it on one computer without https, add the redirect URI `http://localhost:8094/login/callback` and open http://localhost:8094.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AXUMWEB_URL` | required | address of the page, `https://axum.example.org`. To try it on one computer, `http://localhost:8094` works too |
 | `AXUMWEB_TENANT_ID` | required | directory (tenant) ID of your organization |
 | `AXUMWEB_CLIENT_ID` | required | application (client) ID |
 | `AXUMWEB_CLIENT_SECRET` | required | client secret |
@@ -53,7 +54,7 @@ Everybody in your organization who logs in may watch, guests included. A manager
 | operate | also operate it |
 | manage | also change the settings and the roles, and see who logged in and when |
 
-A change holds within a few seconds, also for somebody who is operating. Somebody with a new role sees the buttons that belong to it after reloading the page. A manager can block a person. The first manager is set with `AXUMWEB_ADMIN` and cannot be changed on the page, so there is always one.
+A change holds within a few seconds, also for somebody who is operating, and the page of that person follows by itself. A manager can block a person. The first manager is set with `AXUMWEB_ADMIN` and cannot be changed on the page, so there is always one.
 
 You stay logged in for 24 hours after the last use, and for 30 days at most. When the program restarts, everybody logs in again. Logging out does not log you out of Microsoft itself.
 
@@ -70,7 +71,8 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 - One computer can run it for one console only, because the local port is fixed.
 - Run it once per console, and not together with the original Windows program: both use the same identity on the console.
-- The page only opens at the address in `AXUMWEB_URL`. That keeps another web site from reading the console through your browser.
+- A login holds for one address. Somebody who opens the page under another name or IP address logs in again there, if that address has a redirect URI at Microsoft.
+- The management page shows what was saved when it opened. Every *Save* and every button saves that one thing and shows the page again, also with what another manager changed meanwhile. Text typed in another field without saving it is gone then.
 - Disabling an account at Microsoft only holds at the next login. Block that person under *Manage* as well.
 - Without internet nobody can log in. Whoever is logged in can go on, if the address of the page still works.
 - Between the proxy and the program the connection is not encrypted. Run them on the same computer.
