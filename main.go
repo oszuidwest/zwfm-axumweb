@@ -35,12 +35,14 @@ const (
 	retryMax      = 30 * time.Second
 	refreshEvery  = time.Minute
 	addressEvery  = time.Second
+	minStateKey   = 32 // characters
 )
 
 type config struct {
 	listen string
 	login  access.Config
 	admin  string
+	state  string // key for /state, may be empty
 
 	localPort    int           // 0 with -demo and in tests: any port
 	refreshEvery time.Duration // between two looks at the panels of a connected console
@@ -51,7 +53,7 @@ var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA
 // loadConfig reads the environment. What a manager can change is on the page instead.
 func loadConfig(env func(string) string) (config, error) {
 	cfg := config{
-		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), localPort: localPort, refreshEvery: refreshEvery,
+		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), state: env("AXUMWEB_STATE_KEY"), localPort: localPort, refreshEvery: refreshEvery,
 	}
 	var missing []string
 	need := func(name string) string {
@@ -70,6 +72,9 @@ func loadConfig(env func(string) string) (config, error) {
 	// The tenant "common" would let every Microsoft account in, and an account name can go to somebody else.
 	if !idPattern.MatchString(cfg.login.Tenant) || !idPattern.MatchString(cfg.admin) {
 		return cfg, errors.New("AXUMWEB_TENANT_ID and AXUMWEB_ADMIN must be IDs like 00000000-0000-0000-0000-000000000000")
+	}
+	if cfg.state != "" && len(cfg.state) < minStateKey {
+		return cfg, fmt.Errorf("AXUMWEB_STATE_KEY must have at least %d characters", minStateKey)
 	}
 	return cfg, nil
 }
@@ -230,6 +235,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 
 	waiting := web.NewWaiting()
 	server := web.New(waiting, gate, nil, log)
+	server.StateKey = cfg.state
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
 	go func() {
@@ -254,7 +260,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 func run(ctx context.Context, demo bool, log *slog.Logger) error {
 	var gate *access.Gate
 	var console func() string
-	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), refreshEvery: refreshEvery}
+	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), state: os.Getenv("AXUMWEB_STATE_KEY"), refreshEvery: refreshEvery}
 	read := readPanels(discover.Read)
 	if demo {
 		fake, demoPanels, err := startDemo()

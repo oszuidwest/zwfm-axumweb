@@ -156,6 +156,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
 | `GET /status` | everybody | for monitoring: whether the panels can be operated, the problem code and the version |
+| `GET /state` | other programs with the key | what the panels show, see below. Without `AXUMWEB_STATE_KEY` this address does not exist |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
 | `POST /manage/{name}` | managers | one change: the form field `value` for the value with that name |
@@ -175,3 +176,29 @@ The program fills in the login and the management page itself (`internal/web/pag
 The address of the page is no setting. The program sends people back from Microsoft to `https://` plus the host name that their browser asked for, and Microsoft only accepts the redirect URIs that are registered with the application. The cookies carry the `__Host-` prefix, so a browser returns them to that host name only: a web site that points a name of its own at the program finds nobody logged in there. Only a browser on the computer itself, at `localhost` or a loopback address, goes without https.
 
 A new address is one line in `routes` of `internal/web`, in the group that says who may have it: without a login, logged in, or managers.
+
+## State for other programs
+
+`GET /state` with the header `Authorization: Bearer` and the key of `AXUMWEB_STATE_KEY` answers with the state of that moment. Ask again for a newer one. A missing or wrong key gets status 401.
+
+```json
+{
+  "console": true,
+  "problem": "",
+  "red_lights": [true, false, false, false, false, false, false, false],
+  "strips": [
+    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "level": -0.1, "lit": ["PGM", "ON"]},
+    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "level": null, "lit": ["PGM"]}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `console`, `problem` | as in `/status`. Without the console the two lists are empty |
+| `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up |
+| `strips` | the strips of the fader panels that are set up, in the order of the page |
+| `display` | the two lines of the display. What they show is a setting of the console |
+| `open` | the fader is above -80 dB, which is when the console counts it as open. It says nothing about the *On* button |
+| `level` | level of the fader in dB, as the page shows it; `null` when it is not open |
+| `lit` | texts of the buttons that are lit. A button without a text is left out |

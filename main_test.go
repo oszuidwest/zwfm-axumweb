@@ -11,6 +11,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"reflect"
 	"slices"
@@ -32,6 +33,7 @@ type message map[string]any
 
 type browser struct {
 	t    *testing.T
+	page string // address of the program
 	conn *websocket.Conn
 	seen []message // everything received so far
 }
@@ -55,7 +57,7 @@ func begin(t *testing.T, cfg config, console func() string, db *database, log io
 	}
 	conn.SetReadLimit(-1)
 	t.Cleanup(func() { conn.CloseNow() })
-	return &browser{t: t, conn: conn}, func() {
+	return &browser{t: t, page: "http://" + listener.Addr().String(), conn: conn}, func() {
 		t.Helper()
 		cancel()
 		if err := <-done; err != nil {
@@ -352,6 +354,52 @@ func TestAddressChanges(t *testing.T) {
 	talkback(t, consoles[1], false)
 }
 
+// Another program sees on /state that a microphone opens, with the red light.
+func TestStateOfTheConsole(t *testing.T) {
+	t.Parallel()
+	panels := append(rack.Panels(1, false, true), rack.Panel{Kind: "fader", Unique: 150}) // the last one is not set up
+	console, err := rack.Start(context.Background(), rack.Options{Panels: panels, RequestHold: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer console.Close()
+	db := &database{}
+	for _, p := range console.Panels() {
+		db.panels = append(db.panels, discover.Panel(p))
+	}
+	b, stop := begin(t, config{state: "key", refreshEvery: time.Minute}, console.Addr, db, io.Discard)
+	defer stop()
+	b.wait("the console", func(m message) bool { return m["t"] == "status" && m["rack"] == true })
+	console.Change(1, func(m *rack.Module) { m.On = true; m.SetFader(1023) })
+
+	want := `{"console":true,"problem":"","red_lights":[true,false,false,false,false,false,false,false],"strips":[` +
+		`{"panel":"Modules 1-4","display":["Mod 1","Mic 1"],"open":true,"level":-0.1,"lit":["PGM","ON"]},`
+	body := ""
+	for deadline := time.Now().Add(5 * time.Second); !strings.HasPrefix(body, want); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("got  %s\nwant %s...", body, want)
+		}
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, b.page+"/state", http.NoBody)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Header.Set("Authorization", "Bearer key")
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(res.Body)
+		_ = res.Body.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = string(data)
+	}
+	if n := strings.Count(body, `"panel"`); n != 4 {
+		t.Errorf("%d strips, want the four of the panel that is set up: %s", n, body)
+	}
+}
+
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, change, value, want string }{
@@ -360,6 +408,8 @@ func TestLoadConfig(t *testing.T) {
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"no secret", "AXUMWEB_CLIENT_SECRET", "", "set AXUMWEB_CLIENT_SECRET"},
 		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
+		{"key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", minStateKey), ""},
+		{"short key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", minStateKey-1), "AXUMWEB_STATE_KEY"},
 		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
 	for _, tt := range tests {
@@ -371,7 +421,7 @@ func TestLoadConfig(t *testing.T) {
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+				if err != nil || cfg.listen != defaultListen || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) || cfg.state != env["AXUMWEB_STATE_KEY"] {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {
