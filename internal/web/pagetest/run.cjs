@@ -417,10 +417,13 @@ const parts = {
 
   async "Rights on the page"(check) {
     let me = { name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, status401 = false;
-    const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 512)]);
+    const mock = new Mock([{ t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
     const attach = async p => {
       await mock.attach(p);
-      await p.route("**/api/me", route => status401 ? route.fulfill({ status: 401 }) : route.fulfill({ json: me }));
+      await p.route("**/api/me", async route => {
+        await new Promise(done => setTimeout(done, 200));       // after the panels
+        return status401 ? route.fulfill({ status: 401 }) : route.fulfill({ json: me });
+      });
       await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
     };
     const p = await open("", { mock: { attach } });
@@ -430,7 +433,9 @@ const parts = {
     me = { ...me, role: "manage" };
     await p.reload(); await p.waitForTimeout(500);
     check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
-    await p.setViewportSize({ width: 390, height: 844 }); await p.click("#me summary");
+    await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
+    check("the panels fit under the bar with the name", await p.evaluate(() => document.documentElement.scrollHeight) <= 844);
+    await p.click("#me summary");
     const menu = await p.locator(".me-menu").boundingBox();
     check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
     await p.shot("me-390");
