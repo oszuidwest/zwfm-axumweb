@@ -573,7 +573,9 @@ const parts = {
         const p = await open("?demo" + query, { viewport: { width, height } });
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
-        const over = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => e.scrollHeight - e.clientHeight));
+        await p.evaluate(() => { for (const n of Axum.sim.meterPanels) for (const [o, v] of [["endEnabled", 1], ["micTimer", 1], ["countDown", 30]]) Axum.sim.set(n, Axum.METER[o], v); });
+        await p.waitForTimeout(50);
+        const over = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => e.querySelectorAll(".facts > :not([hidden])").length === 4 ? e.scrollHeight - e.clientHeight : "not all facts show"));
         check(`${width} x ${height} ${query || "default"}: the meters fit in their panel`, over.every(px => px <= 0), over);
         await p.shot(width + query.replace(/[&=#,]/g, "-"));
         await p.context().close();
