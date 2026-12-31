@@ -18,6 +18,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
+	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
 //go:embed static pages
@@ -87,7 +88,7 @@ func newSource(surface bridge.Surface, labels Labels) *source {
 	for _, p := range panels {
 		src.kinds[p.N] = p.Kind
 		for object, text := range labels[p.N] {
-			if !isHidden(p.Kind, object) {
+			if !panel.Hidden(p.Kind, object) {
 				src.hello = append(src.hello, valueMessage{"label", p.N, object, text})
 			}
 		}

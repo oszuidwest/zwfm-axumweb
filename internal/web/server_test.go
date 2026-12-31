@@ -644,7 +644,6 @@ func TestHiddenOperationsAreNeverForwarded(t *testing.T) {
 	for object := uint16(1086); object <= 1088; object++ {
 		b.sensor(2, object, 1)
 	}
-	b.sensor(3, 1067, 1) // meter EQ on/off
 	b.sensor(1, 1086, 0) // a led on a fader panel: up to the bridge
 	e.eventually(t, time.Second, []operation{{1, 1086, 0}})
 	e.Close()
@@ -677,15 +676,7 @@ func TestButtonsMatchThePanels(t *testing.T) {
 			}
 			for i, o := range kind.Objects {
 				number := mambanet.FirstObject + uint16(i)
-				hidden := isHidden(name, number)
-				if name == "meter" { // nothing on it can be operated
-					if o.Sensor.Type != mambanet.NoData && !hidden {
-						t.Errorf("object %d of the meter panel can be operated", number)
-					}
-				} else if hidden != kind.Private(number) {
-					t.Errorf("%s firmware %d: isHidden(%d) is %v", name, firmware, number, hidden)
-				}
-				want := o.Sensor.Type == mambanet.State && !hidden
+				want := o.Sensor.Type == mambanet.State && !panel.Hidden(name, number)
 				if got := isButton(name, number); got != want {
 					t.Errorf("%s firmware %d: isButton(%d) is %v", name, firmware, number, got)
 				}

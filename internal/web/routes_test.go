@@ -112,6 +112,7 @@ func TestWhoSeesWhat(t *testing.T) {
 		{"/manage?problem=invalid", login, console, manage},
 		{"/js/app.js", "401", "200", "200"},
 		{"/ws", "426", "426", "426"}, // an ordinary request cannot become a WebSocket
+		{"/icon.png", "200", "200", "200"},
 		{"/css/app.css", "200", "200", "200"},
 		{"/js/page.js", "200", "200", "200"},
 		{"/manage.html", "401", "404", "404"}, // the pages that the program fills in are no files

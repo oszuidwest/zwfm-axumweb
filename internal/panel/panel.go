@@ -19,10 +19,18 @@ type Kind struct {
 	Objects     []mambanet.Object // numbered from mambanet.FirstObject
 }
 
-// Private reports whether an object carries card login data. Such an object must
-// never be shown, logged or operated.
-func (k Kind) Private(object uint16) bool {
-	return k.Product == 1002 && object >= 1086 && object <= 1088
+// Hidden reports whether an object never leaves the program and cannot be operated.
+// The card reader of the monitor panel holds a name and a password, which are not
+// logged either. On the meter panel these are the settings and the small meters of the
+// modules, which are not on the page.
+func Hidden(kind string, object uint16) bool {
+	switch kind {
+	case "monitor":
+		return object >= 1086 && object <= 1088
+	case "meter":
+		return object >= 1055 && object != 1094 // 1094 is the microphone timer
+	}
+	return false
 }
 
 var (

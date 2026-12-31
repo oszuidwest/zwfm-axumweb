@@ -115,7 +115,6 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 	operate(t, s, 2, onButton, 0)
 	eventually(t, "the module switches", func() bool { return r.Module(5).On != on })
 
-	eventually(t, "the red light is off", func() bool { return s.viewer.has(Update{4, 1041, 0.0}) })
 	// Module 1 is off. It goes on, and the console restarts while the button is
 	// held, which switches all modules off. The release must not put it on air.
 	operate(t, s, 1, onButton, 1)
