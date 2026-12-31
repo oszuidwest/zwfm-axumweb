@@ -290,7 +290,7 @@
   }
 
   /* ---------- Start ---------- */
-  new ResizeObserver(layout).observe($("bar"));   // its height depends on the texts in it
+  new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row
   const query = new URLSearchParams(location.search);
   let link;
   if (query.has("demo")) {

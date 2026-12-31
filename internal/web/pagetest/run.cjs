@@ -426,13 +426,14 @@ const parts = {
       });
       await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
     };
-    const p = await open("", { mock: { attach } });
+    const p = await open("", { mock: { attach }, viewport: { width: 900, height: 960 } });
     check("may only watch: no switch, no way to the management page", await p.isHidden("#mode") && await p.isHidden("#to-manage") && await p.innerText("#title") === "Radio Example");
     await p.press('button[aria-label="PFL, strip 1"], .sw'); await p.mouse.up();
     check("a button explains who can help, and sends nothing", /Ask a manager/.test(await p.innerText("#notice")) && !mock.sent().length, await p.innerText("#notice"));
     me = { ...me, role: "manage" };
     await p.reload(); await p.waitForTimeout(500);
     check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
+    check("the panel buttons fit beside a long name", await p.evaluate(() => { const nav = document.getElementById("toggles"); return nav.scrollWidth <= nav.clientWidth; }));
     await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
     check("the panels fit under the bar with the name", await p.evaluate(() => document.documentElement.scrollHeight) <= 844);
     await p.click("#me summary");

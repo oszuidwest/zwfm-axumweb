@@ -100,7 +100,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .ask-buttons button { height: 44px; padding: 0 16px; }
 .ask-buttons .primary { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
 
-.bar.two-rows { flex-wrap: wrap; padding-block: 8px; gap: 4px 12px; }
+.bar.two-rows, #bar:has(#toggles:empty) { flex-wrap: wrap; padding-block: 8px; gap: 4px 12px; }
 .bar.two-rows #toggles { order: 1; flex: 1 0 100%; padding-inline: 0; }
 .bar.two-rows #toggles button { padding: 0 8px; font-size: 13px; }
 
