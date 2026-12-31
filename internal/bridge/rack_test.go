@@ -166,7 +166,7 @@ func TestNetworkBreakWithHeldButtons(t *testing.T) {
 }
 
 // The buttons are let go while the network is away for a second, too short to notice.
-func TestLostRelease(t *testing.T) {
+func TestReleaseDuringShortSilence(t *testing.T) {
 	t.Parallel()
 	r, _ := startRack(t, rack.Options{RequestHold: time.Millisecond})
 	s := runOn(t, r, Config{}, 10*time.Second)
@@ -175,6 +175,7 @@ func TestLostRelease(t *testing.T) {
 	operate(t, s, 1, talkback, 1)
 	operate(t, s, 1, onButton, 1)
 	eventually(t, "both are on", func() bool { return r.Module(1).Talkback && r.Module(2).On })
+	time.Sleep(longPress)
 	r.CutNetwork(true)
 	operate(t, s, 1, talkback, 0)
 	operate(t, s, 1, onButton, 0)

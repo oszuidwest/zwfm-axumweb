@@ -394,7 +394,9 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 			operate(t, s, 1, 1040, 0)
 			operate(t, s, 1, button, 1)
 			eventually(t, "the console gets the buttons", func() bool { ops, _ := c.received(); return len(ops) == 3 })
-			eventually(t, "nothing is pending", func() bool { return !s.Pending() })
+			if s.Pending() {
+				t.Error("pending while the connection is there")
+			}
 			c.drop()
 			eventually(t, "the bridge notices", func() bool { return !s.viewer.now().Rack })
 			if !s.Pending() {
@@ -455,7 +457,7 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 	}
 	n := b.nodes[0]
-	n.pressed[button] = true
+	n.pressed[button] = start.Add(-time.Minute)
 	// The console takes the address and gives it back before the next tick.
 	b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
 	b.handle(assignment(n.Identity, 8), start)
@@ -491,72 +493,80 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		if releases != step.want {
 			t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
 		}
-		if releases > 0 {
-			b.handle(mambanet.Message{To: 8, From: engineAddress, ID: button, Ack: true, Type: mambanet.TypeObject, Data: release.Data}, now)
-		}
 	}
 }
 
-// A release is sent again until the engine confirms it or the button is off.
-func TestReleaseAgain(t *testing.T) {
+// A release is sent again only when the engine did not confirm it, and the button is
+// still on when the console has been back long enough to have sent its value.
+func TestLostRelease(t *testing.T) {
 	t.Parallel()
 	const button = 1044
 	c := &console{t: t}
-	answer := func(address uint32) mambanet.Message {
+	lamp := func(v uint32) mambanet.Message {
+		return c.object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(v, 1))
+	}
+	confirmation := func(address uint32) mambanet.Message {
 		m := c.object(&fakeNode{address: address}, button, mambanet.SensorResponse, mambanet.StateValue(0, 1))
 		m.ID, m.Ack = button, true
 		return m
 	}
-	lamp := func(v uint32) mambanet.Message {
-		return c.object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(v, 1))
+	other := c.object(&fakeNode{address: 9}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
+	type step struct {
+		after   time.Duration // the release
+		message mambanet.Message
 	}
 	for _, tt := range []struct {
-		name    string
-		message mambanet.Message // from the console, after the first release
-		want    int              // releases after that
+		name  string
+		held  time.Duration
+		steps []step
+		want  int // releases after the first one
 	}{
-		{"confirmed", answer(8), 0},
-		{"another panel confirmed", answer(9), 2},
-		{"off", lamp(0), 0},
-		{"still on", lamp(1), 2},
+		{"confirmed", time.Second, []step{{90 * time.Millisecond, confirmation(8)}, {time.Second, lamp(1)}, {4 * time.Second, lamp(1)}}, 0},
+		{"another panel confirmed", time.Second, []step{{90 * time.Millisecond, confirmation(9)}, {time.Second, other}, {4 * time.Second, other}}, 1},
+		{"still on", time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 1},
+		{"the value of the press comes late", time.Second, []step{{40 * time.Millisecond, lamp(0)}, {time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
+		{"only the confirmation is lost", time.Second, []step{{time.Second, other}, {1900 * time.Millisecond, lamp(0)}, {4 * time.Second, other}}, 0},
+		{"off, and on again on the console", time.Second, []step{{time.Second, lamp(0)}, {2 * time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
+		{"not back long enough", time.Second, []step{{time.Second, other}, {2900 * time.Millisecond, other}}, 0},
+		{"silent again", time.Second, []step{{time.Second, other}, {1100 * time.Millisecond, other}, {4 * time.Second, mambanet.Message{}}}, 0},
+		{"short press", 700 * time.Millisecond, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			b := unconnected(t)
-			now := time.Now()
+			start := time.Now()
 			b.connected = true
 			for i, n := range b.nodes {
-				b.handle(assignment(n.Identity, uint32(8+i)), now)
+				b.handle(assignment(n.Identity, uint32(8+i)), start)
 			}
-			b.handle(lamp(1), now)
-			sent := func() int {
-				t.Helper()
+			b.handle(lamp(1), start)
+			s := &session{Bridge: b}
+			operate(t, s, 1, button, 1)
+			b.nodes[0].pressed[button] = time.Now().Add(-tt.held)
+			operate(t, s, 1, button, 0)
+			start = time.Now()
+			releases := func() int {
 				count := 0
 				for _, m := range b.outgoing() {
-					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button {
+					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button && o.Value.Data[0] == 0 {
 						count++
 					}
 				}
 				return count
 			}
-			operate(t, &session{Bridge: b}, 1, button, 1)
-			sent()
-			operate(t, &session{Bridge: b}, 1, button, 0)
-			if n := sent(); n != 1 {
+			if n := releases(); n != 1 {
 				t.Fatalf("%d releases, want 1", n)
 			}
-			now = time.Now()
-			b.handle(tt.message, now)
-			for _, after := range []time.Duration{0, 260, 300, 550} {
-				if err := b.tick(now.Add(after * time.Millisecond)); err != nil {
+			for _, step := range tt.steps {
+				if now := start.Add(step.after); step.message.Data != nil {
+					b.handle(step.message, now)
+				}
+				if err := b.tick(start.Add(step.after)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if n := sent(); n != tt.want {
+			if n := releases(); n != tt.want {
 				t.Errorf("%d more releases, want %d", n, tt.want)
-			}
-			if b.Pending() != (tt.want > 0) {
-				t.Errorf("pending is %v", b.Pending())
 			}
 		})
 	}
