@@ -43,9 +43,9 @@ type limits struct {
 	// that no address means that the address server is not there. It does not come
 	// back by itself when only the gateway has restarted.
 	address time.Duration
-	// load: how long loading the panels takes, once they all have an address. Until
-	// then a value can be an old message that the engine repeats, and it ignores what
-	// we send.
+	// load: how long a held button waits for its release, once all panels have an
+	// address. While the engine is loading a panel it can repeat an old value, and it
+	// ignores what we send.
 	load time.Duration
 	// release: how long a button that was pressed when the connection was lost
 	// waits for its value, once all panels have an address. Loading follows at once,
@@ -526,8 +526,7 @@ func (b *Bridge) known() []Update {
 	return list
 }
 
-// actuator receives a value from the console. The first one after registering
-// shows that the engine has loaded the panel.
+// actuator receives a value from the console.
 func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 	n.ready = true
 	if n.kind.Private(number) {

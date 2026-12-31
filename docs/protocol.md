@@ -87,7 +87,7 @@ type Surface interface {
 }
 ```
 
-The bridge remembers which buttons (State sensors with value 1) are still pressed. If the console goes away, it waits after reconnecting for the value of that same button and sends a release only if that value is not 0. It does so 2 seconds after the panels got their addresses: before that the console may repeat an old message, and it ignores a release for a panel it has not loaded yet. A console that restarted never saw the press and would switch a module on at a release, which is why the value must not be 0. Only when somebody presses the same button on the console at that very moment, the late release can switch it on. No value within 10 seconds means no release. The web side remembers per browser which buttons are pressed, and sends the release itself when that browser disappears or stops operating.
+The bridge remembers which buttons (State sensors with value 1) are still pressed. If the console goes away, it waits after reconnecting for the value of that same button and sends a release only if that value is not 0. It does so when it hears from the console more than 2 seconds after all panels got their addresses: before that the console may repeat an old message, and it ignores a release for a panel it has not loaded yet. A console that restarted never saw the press and would switch a module on at a release, which is why the value must not be 0. Only when somebody presses the same button on the console at that very moment, the late release can switch it on. No value within 10 seconds means no release. The web side remembers per browser which buttons are pressed, and sends the release itself when that browser disappears or stops operating.
 
 ## WebSocket
 
