@@ -59,8 +59,6 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Operating
 
-On an iPad, choose *Share* and *Add to Home Screen* in Safari to give the page its own icon.
-
 - Every browser starts view-only. One browser operates at a time; another one can take over.
 - Operating stops after 2 minutes without an operation, and when the browser or the console drops out. It normally takes less than 10 seconds to notice that. Holding a button counts as operating. If the browser stops responding during that, operating stops within 2 seconds.
 - A button that was held is released when operating stops. If the console dropped out, that happens after reconnecting, and only if the button is still on there.
