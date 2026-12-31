@@ -83,19 +83,21 @@ func (c *person) do(method, path, body string, header ...string) (status int, an
 	c.t.Helper()
 	r, err := http.NewRequestWithContext(c.t.Context(), method, c.page+path, strings.NewReader(body))
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err) // not Fatal: also called outside the goroutine of the test
+		return 0, ""
 	}
 	if len(header) == 2 {
 		r.Header.Set(header[0], header[1])
 	}
 	res, err := c.Do(r)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
+		return 0, ""
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
 	if err != nil {
-		c.t.Fatal(err)
+		c.t.Error(err)
 	}
 	return res.StatusCode, string(data)
 }
