@@ -567,13 +567,15 @@ const parts = {
 
   async "Layouts"(check) {
     const cases = [[1440, 900, ""], [1024, 768, ""], [1920, 1080, ""], [390, 844, ""], [1440, 900, "&faders=1"], [1024, 768, "&faders=1"], [1440, 900, "&faders=8"], [1024, 768, "&faders=8"], [1920, 1080, "&faders=8"],
-      [1440, 900, "&monitors=0"], [1024, 768, "&faders=8&monitors=0&meters=0"], [1440, 900, "&faders=2&monitors=2"], [1440, 900, "&faders=3&unconfigured=2"], [1440, 900, "&faders=2&top=10"]];
+      [1440, 900, "&monitors=0"], [1024, 768, "&faders=8&monitors=0&meters=0"], [1440, 900, "&faders=2&monitors=2"], [1440, 900, "&faders=3&unconfigured=2"], [1440, 900, "&faders=2&top=10"], [820, 1180, "#toon=1,2,5,6"]];
     await Promise.all([0, 1].map(async half => {
       for (const [width, height, query] of cases.filter((_, i) => i % 2 === half)) {
         const p = await open("?demo" + query, { viewport: { width, height } });
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
-        await p.shot(width + query.replace(/[&=]/g, "-"));
+        const over = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => e.scrollHeight - e.clientHeight));
+        check(`${width} x ${height} ${query || "default"}: the meters fit in their panel`, over.every(px => px <= 0), over);
+        await p.shot(width + query.replace(/[&=#,]/g, "-"));
         await p.context().close();
       }
     }));

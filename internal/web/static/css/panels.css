@@ -109,7 +109,8 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
   --ink-2: #a1a1a6;
   --muted: #85858b;
   --focus: #6b96f5;
-  width: 320px; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 0 8px 8px;
+  width: 320px; min-width: 0; min-height: 536px;  /* its content does not get smaller with the scale */
+  display: flex; flex-direction: column; gap: 12px; padding: 0 8px 8px;
   background: var(--card); color: var(--ink); border-radius: 3px;
 }
 .meters .panel-head { flex: none; height: 28px; margin-bottom: -8px; }
@@ -138,7 +139,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .level::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 3px, var(--card) 3px 4px); }
 .cover { position: absolute; inset: 0; background: #29292c; transform-origin: top; will-change: transform; }
-.peak { position: absolute; inset: 0; border-bottom: 2px solid #fff; opacity: 0; will-change: transform; }
+.peak { position: absolute; inset: 2px 0 0; border-bottom: 2px solid #fff; opacity: 0; will-change: transform; }
 .scale { position: relative; }
 .scale span { position: absolute; left: 0; right: 0; transform: translateY(50%); text-align: center; font-size: 10px; line-height: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .scale span:last-child { transform: translateY(100%); }
