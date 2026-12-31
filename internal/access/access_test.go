@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: GPL-2.0-only
+
+package access
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
+)
+
+var (
+	boss   = entra.Person{ID: "id-boss", Name: "Boss", Account: "Boss@example.org"}
+	viewer = entra.Person{ID: "id-viewer", Name: "Viewer", Account: "viewer@example.org"}
+)
+
+type site struct {
+	*Gate
+	login *entra.Entra
+	url   string
+	file  string
+}
+
+// open starts a page with only a login. "/" says who is logged in.
+func open(t *testing.T) *site {
+	t.Helper()
+	s := &site{login: entra.Start(), file: filepath.Join(t.TempDir(), "data.json")}
+	t.Cleanup(s.login.Close)
+	mux := http.NewServeMux()
+	h := httptest.NewServer(mux)
+	t.Cleanup(h.Close)
+	s.url = h.URL
+	address, err := url.Parse(h.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := Open(s.file, "boss@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Gate = New(Config{
+		URL: address, Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: s.login.URL,
+	}, store, slog.New(slog.DiscardHandler))
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := s.Check(s.Token(r)); ok {
+			_, _ = w.Write([]byte(user.Name + " " + string(user.Role)))
+		}
+	})
+	mux.HandleFunc("GET /login/start", s.Start)
+	mux.HandleFunc("GET /login/callback", func(w http.ResponseWriter, r *http.Request) {
+		if problem := s.Finish(w, r); problem != "" {
+			_, _ = w.Write([]byte("problem " + problem))
+			return
+		}
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+	})
+	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) { s.Logout(w, r) })
+	return s
+}
+
+func browser(t *testing.T) *http.Client {
+	t.Helper()
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Client{Jar: jar}
+}
+
+func get(t *testing.T, c *http.Client, address string) string {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, address, http.NoBody)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var b strings.Builder
+	if err := res.Write(&b); err != nil {
+		t.Fatal(err)
+	}
+	_, body, _ := strings.Cut(b.String(), "\r\n\r\n")
+	return body
+}
+
+func (s *site) enter(t *testing.T, p entra.Person) (c *http.Client, page string) {
+	t.Helper()
+	s.login.Next(p)
+	c = browser(t)
+	return c, get(t, c, s.url+"/login/start")
+}
+
+func want(t *testing.T, what, got, want string) {
+	t.Helper()
+	if got != want {
+		t.Errorf("%s: %q, want %q", what, got, want)
+	}
+}
+
+func TestLoginRolesAndHistory(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	_, page := s.enter(t, boss)
+	want(t, "first manager", page, "Boss manage")
+	c, page := s.enter(t, viewer)
+	want(t, "somebody new", page, "Viewer watch")
+
+	if err := s.store.SetUser(viewer.ID, Operate, false); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "new role, same session", get(t, c, s.url), "Viewer operate")
+	if err := s.store.SetUser(boss.ID, Watch, true); !errors.Is(err, ErrFixed) {
+		t.Errorf("first manager was changed: %v", err)
+	}
+	if err := s.store.SetUser(viewer.ID, "owner", false); !errors.Is(err, ErrInvalid) {
+		t.Errorf("unknown role: %v", err)
+	}
+	if err := s.store.SetUser(viewer.ID, Operate, true); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "blocked, same session", get(t, c, s.url), "")
+	_, page = s.enter(t, viewer)
+	want(t, "blocked, new login", page, "problem blocked")
+
+	// Everything is in the file, and only its owner can read it.
+	again, err := Open(s.file, "boss@example.org")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := again.Data()
+	if len(d.Users) != 2 || !d.Users[0].Fixed || d.Users[1].Role != Operate || !d.Users[1].Blocked {
+		t.Errorf("users in the file: %+v", d.Users)
+	}
+	if len(d.Logins) != 2 || d.Logins[0].Email != viewer.Account || d.Logins[1].Email != boss.Account {
+		t.Errorf("history in the file: %+v", d.Logins)
+	}
+	if info, err := os.Stat(s.file); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("file: %v, %v", info.Mode(), err)
+	}
+}
+
+// Another first manager in the settings of the program: the old one becomes ordinary.
+func TestFirstManagerChanges(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.enter(t, boss)
+	s.enter(t, viewer)
+	if err := s.store.SetUser(viewer.ID, Watch, true); err != nil {
+		t.Fatal(err)
+	}
+	other, err := Open(s.file, viewer.Account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, ok := other.user(viewer.ID); !ok || u.Role != Manage {
+		t.Errorf("new first manager is %+v", u)
+	}
+	if err := other.SetUser(boss.ID, Watch, false); err != nil {
+		t.Errorf("former first manager cannot be changed: %v", err)
+	}
+}
+
+func TestLogoutAndExpiry(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	c, _ := s.enter(t, viewer)
+	res, err := c.Post(s.url+"/logout", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	want(t, "after logging out", get(t, c, s.url), "")
+	if n := len(s.sessions); n != 0 {
+		t.Errorf("%d sessions left", n)
+	}
+
+	c, _ = s.enter(t, viewer)
+	age := func(d time.Duration) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, x := range s.sessions {
+			x.begun, x.expires = x.begun.Add(-d), x.expires.Add(-d)
+		}
+	}
+	age(sessionIdle - time.Hour)
+	want(t, "just in time", get(t, c, s.url), "Viewer watch")
+	age(sessionIdle - time.Hour)
+	want(t, "kept alive by use", get(t, c, s.url), "Viewer watch")
+	age(sessionIdle + time.Hour)
+	want(t, "not used for too long", get(t, c, s.url), "")
+
+	c, _ = s.enter(t, viewer)
+	s.mu.Lock()
+	for _, x := range s.sessions {
+		x.begun = x.begun.Add(-sessionMax)
+	}
+	s.mu.Unlock()
+	get(t, c, s.url)
+	want(t, "used for longer than the maximum", get(t, c, s.url), "")
+}
+
+func TestLoginIsRefused(t *testing.T) {
+	t.Parallel()
+	for name, spoil := range map[string]func(map[string]any){
+		"another issuer":     func(c map[string]any) { c["iss"] = "https://login.example.org/v2.0" },
+		"another program":    func(c map[string]any) { c["aud"] = "other" },
+		"expired":            func(c map[string]any) { c["exp"] = time.Now().Add(-time.Hour).Unix() },
+		"without expiry":     func(c map[string]any) { delete(c, "exp") },
+		"another login":      func(c map[string]any) { c["nonce"] = "other" },
+		"without a nonce":    func(c map[string]any) { delete(c, "nonce") },
+		"without an ID":      func(c map[string]any) { delete(c, "oid") },
+		"without an account": func(c map[string]any) { delete(c, "preferred_username") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := open(t)
+			s.login.Change(spoil)
+			c, page := s.enter(t, viewer)
+			want(t, "answer", page, "problem failed")
+			want(t, "page", get(t, c, s.url), "")
+			if d := s.store.Data(); len(d.Users)+len(d.Logins) != 0 {
+				t.Errorf("kept %+v", d)
+			}
+		})
+	}
+}
+
+// Somebody can send a link with their own code, to let another person work in their name.
+func TestCallbackNeedsTheSameBrowser(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.login.Next(viewer)
+	attacker := browser(t)
+	var link string
+	attacker.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		if r.URL.Path == "/login/callback" {
+			link = r.URL.String()
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+	get(t, attacker, s.url+"/login/start")
+	if link == "" {
+		t.Fatal("no way back")
+	}
+	victim := browser(t)
+	want(t, "without a login under way", get(t, victim, link), "problem expired")
+	victim.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	get(t, victim, s.url+"/login/start")
+	want(t, "during another login", get(t, victim, link), "problem expired")
+	get(t, victim, s.url+"/login/start")
+	want(t, "cancelled at Microsoft", get(t, victim, s.url+"/login/callback?error=access_denied"), "problem expired")
+}
+
+func TestCookiesOnHTTPS(t *testing.T) {
+	t.Parallel()
+	g := New(Config{URL: &url.URL{Scheme: "https", Host: "axum.example.org"}, Tenant: entra.Tenant}, &Store{}, slog.New(slog.DiscardHandler))
+	w, second := httptest.NewRecorder(), httptest.NewRecorder()
+	g.Start(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/start", nil))
+	to, err := url.Parse(w.Header().Get("Location"))
+	if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != "https://axum.example.org/login/callback" {
+		t.Errorf("sent to %v, %v", to, err)
+	}
+	g.begin(second, "id")
+	cookies := slices.Concat(w.Result().Cookies(), second.Result().Cookies())
+	if len(cookies) != 2 {
+		t.Fatalf("%d cookies", len(cookies))
+	}
+	for _, c := range cookies {
+		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || !strings.HasPrefix(c.Name, "__Host-") {
+			t.Errorf("cookie %v", c)
+		}
+	}
+	for host, want := range map[string]bool{"axum.example.org": true, "AXUM.example.org": true, "192.0.2.7": false, "axum.example.org.example.com": false, "": false} {
+		if g.OwnHost(host) != want {
+			t.Errorf("host %q is accepted: %v", host, !want)
+		}
+	}
+}
+
+func TestSettings(t *testing.T) {
+	t.Parallel()
+	file := filepath.Join(t.TempDir(), "data.json")
+	s, err := Open(file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []Settings{
+		{Console: "http://192.0.2.1"}, {Console: "192.0.2.1/x"}, {Console: "a b"}, {Color: "red"}, {Color: "#12345"}, {Station: strings.Repeat("x", 41)},
+	} {
+		if err := s.SetSettings(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%+v: %v", bad, err)
+		}
+	}
+	good := Settings{Console: " 192.0.2.1 ", Station: "Radio Één", Color: "#1f56c8"}
+	if err := s.SetSettings(good); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Moved():
+	default:
+		t.Error("no signal for the new address")
+	}
+	good.Station = "Other"
+	if err := s.SetSettings(good); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-s.Moved():
+		t.Error("signal without a new address")
+	default:
+	}
+	again, err := Open(file, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := again.Settings(); got != (Settings{"192.0.2.1", "Other", "#1f56c8"}) {
+		t.Errorf("in the file: %+v", got)
+	}
+
+	// What cannot be saved does not change either.
+	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetSettings(Settings{Station: "Lost"}); err == nil {
+		t.Error("no error without a folder")
+	}
+	want(t, "station", s.Settings().Station, "Other")
+	if _, err := Open(file, ""); err == nil {
+		t.Error("starts without a folder")
+	}
+}

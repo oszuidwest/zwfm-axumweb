@@ -4,23 +4,25 @@
 package main
 
 import (
-	"bytes"
+	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"reflect"
+	"regexp"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/internal/web"
@@ -28,6 +30,7 @@ import (
 
 const (
 	defaultListen = "127.0.0.1:8094"
+	defaultData   = "axumweb.json"
 	gatewayPort   = "34848"
 	localPort     = 34849 // always the same, see bridge.Config
 	retryMax      = 30 * time.Second
@@ -37,31 +40,46 @@ const (
 )
 
 type config struct {
-	Console  string `json:"console"`
-	Listen   string `json:"listen"`
-	Password string `json:"password"` // to operate; empty means view-only
+	listen string
+	data   string // file with the users and settings
+	login  access.Config
+	admin  string
 
 	localPort    int           // 0 with -demo and in tests: any port
 	refreshEvery time.Duration // between two looks at the panels of a connected console
 }
 
-func loadConfig(path string) (config, error) {
-	cfg := config{Listen: defaultListen, localPort: localPort, refreshEvery: refreshEvery}
-	data, err := os.ReadFile(path) //nolint:gosec // the user names this file
-	if errors.Is(err, fs.ErrNotExist) {
-		return cfg, fmt.Errorf("%s does not exist: copy config.example.json, or start with -demo", path)
+var tenantPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// loadConfig reads the environment. What a manager can change is on the page instead.
+func loadConfig(env func(string) string) (config, error) {
+	cfg := config{
+		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), data: cmp.Or(env("AXUMWEB_DATA"), defaultData),
+		localPort: localPort, refreshEvery: refreshEvery,
 	}
-	if err != nil {
-		return cfg, err
+	var missing []string
+	need := func(name string) string {
+		value := env(name)
+		if value == "" {
+			missing = append(missing, name)
+		}
+		return value
 	}
-	d := json.NewDecoder(bytes.NewReader(data))
-	d.DisallowUnknownFields() // a typo in "password" must not go unnoticed
-	if err := d.Decode(&cfg); err != nil {
-		return cfg, fmt.Errorf("%s: %w", path, err)
+	address := need("AXUMWEB_URL")
+	cfg.login = access.Config{Tenant: need("AXUMWEB_TENANT_ID"), ClientID: need("AXUMWEB_CLIENT_ID"), ClientSecret: need("AXUMWEB_CLIENT_SECRET")}
+	cfg.admin = need("AXUMWEB_ADMIN")
+	if len(missing) > 0 {
+		return cfg, fmt.Errorf("set %s, or start with -demo", strings.Join(missing, ", "))
 	}
-	if cfg.Console == "" {
-		return cfg, fmt.Errorf("%s: the address of the console is missing", path)
+	if !tenantPattern.MatchString(cfg.login.Tenant) { // "common" would let every Microsoft account in
+		return cfg, errors.New("AXUMWEB_TENANT_ID must be the directory (tenant) ID, like 00000000-0000-0000-0000-000000000000")
 	}
+	u, err := url.Parse(strings.TrimSuffix(address, "/"))
+	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil ||
+		u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {
+		return cfg, fmt.Errorf("AXUMWEB_URL %q must be like https://axum.example.org; Microsoft only allows http for localhost", address)
+	}
+	cfg.login.URL = u
 	return cfg, nil
 }
 
@@ -89,8 +107,7 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 }
 
 // open prepares the connection. Nothing is sent yet.
-func open(cfg config, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, web.Labels, error) {
-	address := cfg.Console
+func open(cfg config, address string, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, web.Labels, error) {
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		address = net.JoinHostPort(address, gatewayPort)
 	}
@@ -123,9 +140,9 @@ func start(console *bridge.Bridge) (stop func()) {
 // follow reads the panels again and again until ctx ends, and connects anew when
 // they changed. Not without a change: every new connection makes the console write
 // to its database. It returns how to close the last connection, or nil.
-func follow(ctx context.Context, cfg config, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
-	host := cfg.Console
-	if h, _, err := net.SplitHostPort(host); err == nil {
+func follow(ctx context.Context, cfg config, address string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
+	host := address
+	if h, _, err := net.SplitHostPort(address); err == nil {
 		host = h
 	}
 	var known []discover.Panel
@@ -143,7 +160,7 @@ func follow(ctx context.Context, cfg config, read readPanels, waiting *web.Waiti
 		} else if err == nil && changed && (console == nil || !console.Pending()) {
 			var next *bridge.Bridge
 			var labels web.Labels
-			if next, labels, err = open(cfg, all, log); err == nil {
+			if next, labels, err = open(cfg, address, all, log); err == nil {
 				// Nobody can operate next before it is connected, so also not halfway.
 				server.Use(next, labels)
 				if stop != nil {
@@ -164,7 +181,7 @@ func follow(ctx context.Context, cfg config, read readPanels, waiting *web.Waiti
 			}
 			if reason := err.Error(); logged == "" || stop == nil && reason != logged {
 				logged = reason
-				log.Warn("no panels from the console, will keep trying", "console", cfg.Console, "error", err)
+				log.Warn("no panels from the console, will keep trying", "console", address, "error", err)
 			}
 		}
 		pause := cfg.refreshEvery
@@ -180,22 +197,54 @@ func follow(ctx context.Context, cfg config, read readPanels, waiting *web.Waiti
 	}
 }
 
+// followAddress does the same for the address that a manager sets on the page, also
+// when it changes.
+func followAddress(ctx context.Context, cfg config, read readPanels, waiting *web.Waiting, server *web.Server, store *access.Store, log *slog.Logger) (stop func()) {
+	for {
+		same, moved := context.WithCancel(ctx)
+		go func() {
+			defer moved()
+			select {
+			case <-same.Done():
+			case <-store.Moved():
+			}
+		}()
+		stop = nil
+		if address := store.Settings().Console; address == "" {
+			waiting.Report("no-address-set")
+			<-same.Done()
+		} else {
+			waiting.Report("searching")
+			stop = follow(same, cfg, address, read, waiting, server, log)
+		}
+		moved()
+		if ctx.Err() != nil {
+			return stop
+		}
+		log.Info("another address for the console", "console", store.Settings().Console)
+		server.Use(waiting, nil) // releases pressed buttons, so before disconnecting
+		if stop != nil {
+			stop()
+		}
+	}
+}
+
 // serve runs until ctx ends. The page is up at once, also without a console.
-func serve(ctx context.Context, cfg config, read readPanels, listener net.Listener, log *slog.Logger) error {
+func serve(ctx context.Context, cfg config, gate *access.Gate, read readPanels, listener net.Listener, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	waiting := web.NewWaiting()
-	server := web.New(waiting, cfg.Password, nil, log)
+	server := web.New(waiting, gate, nil, log)
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
 	go func() {
 		serveErr <- httpServer.Serve(listener)
 		cancel()
 	}()
-	log.Info("page ready", "address", "http://"+listener.Addr().String())
+	log.Info("page ready", "listen", listener.Addr().String(), "address", gate.Address())
 
-	stop := follow(ctx, cfg, read, waiting, server, log)
+	stop := followAddress(ctx, cfg, read, waiting, server, gate.Store(), log)
 	log.Info("stopping")
 	_ = httpServer.Close()
 	server.Close() // releases pressed buttons, so before disconnecting
@@ -217,8 +266,9 @@ func serve(ctx context.Context, cfg config, read readPanels, listener net.Listen
 	return nil
 }
 
-func run(ctx context.Context, path string, demo bool, log *slog.Logger) error {
-	var cfg config
+func run(ctx context.Context, demo bool, log *slog.Logger) error {
+	var gate *access.Gate
+	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), refreshEvery: refreshEvery}
 	read := readPanels(discover.Read)
 	if demo {
 		console, demoPanels, err := startDemo()
@@ -226,34 +276,34 @@ func run(ctx context.Context, path string, demo bool, log *slog.Logger) error {
 			return err
 		}
 		defer console.Close()
-		cfg = config{Console: console.Addr(), Listen: defaultListen, Password: demoPassword, refreshEvery: refreshEvery}
-		read = demoPanels
+		gate, read = access.NewDemo(console.Addr()), demoPanels
 	} else {
 		var err error
-		if cfg, err = loadConfig(path); err != nil {
+		if cfg, err = loadConfig(os.Getenv); err != nil {
 			return err
 		}
-	}
-	if cfg.Password == "" {
-		log.Warn("no password in the settings: view-only")
+		store, err := access.Open(cfg.data, cfg.admin)
+		if err != nil {
+			return err
+		}
+		gate = access.New(cfg.login, store, log)
 	}
 	// Before contacting the console: a second copy of this program must stop here.
-	listener, err := net.Listen("tcp", cfg.Listen)
+	listener, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, read, listener, log)
+	return serve(ctx, cfg, gate, read, listener, log)
 }
 
 func main() {
-	path := flag.String("config", "config.json", "settings `file`")
-	demo := flag.Bool("demo", false, "use a simulated console, without settings; the password is \""+demoPassword+"\"")
+	demo := flag.Bool("demo", false, "use a simulated console, without settings and without a login")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	// Closing the console window on Windows arrives as SIGTERM. A second Ctrl+C
 	// does nothing, because held buttons must be released first.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := run(ctx, *path, *demo, log)
+	err := run(ctx, *demo, log)
 	stop()
 	if err != nil {
 		log.Error("stopped", "error", err)

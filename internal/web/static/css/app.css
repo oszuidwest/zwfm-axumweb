@@ -75,7 +75,7 @@ h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
 .mode:disabled { opacity: .5; cursor: not-allowed; }
 [data-mode="operate"] .bar { border-bottom-color: var(--yellow); }
 [data-conn="lost"] .bar { background: #a3261e; color: #fff; }
-[data-conn="lost"] .bar :is(.status span, #toggles button, .demo summary) { color: #fff; }
+[data-conn="lost"] .bar :is(.status span, #toggles button, .demo summary, .me summary) { color: #fff; }
 [data-conn="lost"] .notice { display: none; }   /* the bar itself already says it */
 [data-conn="lost"] #toggles button[aria-pressed="true"] { background: rgba(0, 0, 0, .25); }
 
@@ -96,8 +96,6 @@ dialog::backdrop { background: rgba(0, 0, 0, .6); }
 dialog h2 { margin: 0 0 8px; font-size: 18px; line-height: 24px; font-weight: 500; }
 dialog p { margin: 0 0 16px; color: var(--ink-2); text-wrap: pretty; }
 dialog .warn { padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: var(--ink); }
-dialog label { display: block; margin-bottom: 4px; }
-dialog input { width: 100%; height: 44px; padding: 0 12px; font-size: 16px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
 dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .ask-buttons { display: flex; justify-content: flex-end; gap: 8px; }
 .ask-buttons button { height: 44px; padding: 0 16px; }
@@ -107,8 +105,48 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .bar.two-rows #toggles { order: 1; flex: 1 0 100%; padding-inline: 0; }
 .bar.two-rows #toggles button { padding: 0 8px; font-size: 13px; }
 
+/* The colour of the station is only next to its name: colours on the console itself have a meaning. */
+#title { padding-left: 10px; border-left: 4px solid var(--brand, transparent); white-space: nowrap; }
+.me { position: relative; flex: none; }
+.me summary { display: flex; align-items: center; height: 40px; padding: 0 12px; max-width: 160px; overflow: hidden; white-space: nowrap; list-style: none; cursor: pointer; border: 1px solid var(--line); border-radius: 8px; }
+.me summary::-webkit-details-marker { display: none; }
+.me-menu { position: absolute; z-index: 20; top: 48px; right: 0; width: 176px; display: grid; padding: 8px; background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; }
+.me-menu :is(a, button) { display: block; width: 100%; padding: 10px 12px; text-align: left; text-decoration: none; color: inherit; background: none; border: 0; border-radius: 8px; }
+
+/* Login and management pages. */
+.card { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
+.primary { display: inline-block; min-height: 44px; padding: 12px 16px; line-height: 18px; text-decoration: none; background: var(--ink); color: #fff; border: 1px solid var(--ink); border-radius: 8px; font-weight: 500; }
+.hint { margin: 4px 0 16px; color: var(--ink-2); }
+.login { align-items: center; justify-content: center; padding: 16px; }
+.login .card { width: min(360px, 100%); padding-top: 30px; border: 0; background: linear-gradient(var(--brand, var(--ink)) 6px, var(--raised) 6px); }
+.login .station { margin: 0 0 4px; color: var(--ink-2); }
+.login h1 { display: block; margin-bottom: 24px; font-size: 22px; line-height: 28px; }
+.login .primary { display: block; text-align: center; }
+.login .error { margin: 0 0 16px; color: #a3261e; }
+.manage { height: auto; min-height: 100%; }
+.manage .bar a { flex: none; color: inherit; }
+.manage main { width: min(760px, 100%); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.manage h1 { display: block; }
+.manage h2 { margin: 0 0 16px; font-size: 18px; line-height: 24px; font-weight: 500; }
+.manage .saved { flex: 1; margin: 0; text-align: center; }
+.manage label { display: block; margin: 16px 0 4px; }
+.manage :is(input:not([type="checkbox"]), select) { height: 44px; padding: 0 12px; font-size: 16px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
+.manage form input:not([type="color"]) { width: 100%; }
+.manage input[type="color"] { width: 88px; padding: 4px; }
+.manage form .primary { display: block; margin-top: 24px; }
+.manage .scroll { overflow-x: auto; }
+.manage table { width: 100%; border-collapse: collapse; }
+.manage :is(th, td) { padding: 8px 12px 8px 0; text-align: left; border-top: 1px solid var(--line); }
+.manage th { border-top: 0; font-weight: 400; color: var(--ink-2); }
+.manage td strong { display: block; font-weight: 500; }
+.manage small { display: block; color: var(--ink-2); font-size: 13px; }
+.manage input[type="checkbox"] { width: 20px; height: 20px; }
+.manage ol { margin: 0; padding: 0; list-style: none; max-height: 320px; overflow-y: auto; }
+.manage li { display: flex; gap: 16px; padding: 6px 0; font-variant-numeric: tabular-nums; }
+.manage time { flex: none; width: 176px; color: var(--ink-2); }
+
 @media (max-width: 599px) {
-  h1 { display: none; }
+  #title { display: none; }
   .status { margin-left: 0; margin-right: auto; text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; } }

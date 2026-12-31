@@ -20,13 +20,9 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
-)
-
-const (
-	password = "test-password"
-	wrongOne = "wrong-password-for-test"
 )
 
 type operation struct {
@@ -98,13 +94,13 @@ type env struct {
 	log     *bytes.Buffer // read only after Close
 }
 
-func start(t *testing.T, password string, labels Labels, values ...bridge.Update) *env {
+func start(t *testing.T, labels Labels, values ...bridge.Update) *env {
 	t.Helper()
 	e := &env{
 		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, subs: map[int]func(bridge.State, []bridge.Update){}},
 		log:     &bytes.Buffer{},
 	}
-	e.Server = New(e.surface, password, labels, slog.New(slog.NewTextHandler(e.log, nil)))
+	e.Server = New(e.surface, access.NewDemo("192.0.2.1"), labels, slog.New(slog.NewTextHandler(e.log, nil)))
 	h := httptest.NewServer(e.Server)
 	t.Cleanup(h.Close)
 	t.Cleanup(e.Close)
@@ -186,9 +182,9 @@ func (b *browser) sensor(panel int, object uint16, value float64) {
 }
 
 // ask requests to operate and returns the answer: "operating" or the code of a notice.
-func (b *browser) ask(password string, takeover bool) string {
+func (b *browser) ask(takeover bool) string {
 	b.t.Helper()
-	b.send(map[string]any{"t": "operate", "v": true, "password": password, "takeover": takeover})
+	b.send(map[string]any{"t": "operate", "v": true, "takeover": takeover})
 	m := b.until("answer to operate", func(m message) bool {
 		return m.T == "status" && m.Operating || m.T == "notice"
 	})
@@ -198,16 +194,16 @@ func (b *browser) ask(password string, takeover bool) string {
 	return "operating"
 }
 
-func (b *browser) mustAnswer(want, password string, takeover bool) {
+func (b *browser) mustAnswer(want string, takeover bool) {
 	b.t.Helper()
-	if got := b.ask(password, takeover); got != want {
+	if got := b.ask(takeover); got != want {
 		b.t.Fatalf("answer %q, want %q", got, want)
 	}
 }
 
 func (b *browser) mustOperate() {
 	b.t.Helper()
-	b.mustAnswer("operating", password, false)
+	b.mustAnswer("operating", false)
 }
 
 // eventually waits for the operations the console received.
@@ -225,7 +221,7 @@ func (e *env) eventually(t *testing.T, limit time.Duration, want []operation) {
 func TestFirstMessages(t *testing.T) {
 	t.Parallel()
 	labels := Labels{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 9: {1024: "unknown panel"}}
-	e := start(t, password, labels,
+	e := start(t, labels,
 		bridge.Update{Panel: 1, Object: 1104, Value: 512.0},
 		bridge.Update{Panel: 1, Object: 1024, Value: "PRESENT."},
 		bridge.Update{Panel: 1, Object: 1087, Value: 1.0}, // an ordinary led on a fader panel
@@ -270,91 +266,19 @@ func TestFirstMessages(t *testing.T) {
 
 func TestViewModeSendsNothingToTheConsole(t *testing.T) {
 	t.Parallel()
-	tests := []struct{ name, password, answer string }{
-		{"with password", password, "wrong-password"},
-		{"without password", "", "no-password"},
+	e := start(t, nil)
+	first, b := e.dial(t), e.dial(t)
+	first.mustOperate()
+	for range 2 { // before and after a refusal
+		b.sensor(1, 1040, 1)
+		b.mustAnswer("busy", false) // proves that the server handled the operation above
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			e := start(t, tt.password, nil)
-			e.wrongWait = 0
-			b := e.dial(t)
-			for range 2 { // before and after a refusal
-				b.sensor(1, 1040, 1)
-				// The answer proves that the server handled the operation above.
-				b.mustAnswer(tt.answer, "", false)
-			}
-			if got := e.surface.sent(); len(got) != 0 {
-				t.Errorf("console got %v", got)
-			}
-			e.Close()
-			if !strings.Contains(e.log.String(), "view mode") {
-				t.Error("ignored operation is not in the log")
-			}
-		})
+	if got := e.surface.sent(); len(got) != 0 {
+		t.Errorf("console got %v", got)
 	}
-}
-
-func TestOwnName(t *testing.T) {
-	t.Parallel()
-	e := start(t, password, nil)
-	for host, want := range map[string]int{
-		"127.0.0.1:8094": 200, "localhost:8094": 200, "192.0.2.7": 200, "[2001:db8::7]:8094": 200, "[2001:db8::7]": 200,
-		"studio-pc:8094": 200, "Studio-PC.local:8094": 200,
-		"example.com:8094": 421, "example.com": 421, "192.0.2.7.example.com:8094": 421, "local.example.com": 421,
-	} {
-		for _, path := range []string{"/", "/ws"} {
-			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
-			r.Host = host
-			w := httptest.NewRecorder()
-			e.ServeHTTP(w, r)
-			if refused := w.Code == http.StatusMisdirectedRequest; refused != (want == 421) {
-				t.Errorf("%s with host %q: status %d, want %d", path, host, w.Code, want)
-			}
-		}
-	}
-}
-
-func TestHostOf(t *testing.T) {
-	t.Parallel()
-	for remote, want := range map[string]string{
-		"192.0.2.7:5000":              "192.0.2.7",
-		"[::ffff:192.0.2.7]:5000":     "192.0.2.7",
-		"[2001:db8:1:2::7]:5000":      "2001:db8:1:2::/64",
-		"[2001:db8:1:2:a:b:c:d]:5001": "2001:db8:1:2::/64",
-		"[2001:db8:1:3::7]:5000":      "2001:db8:1:3::/64",
-		"[fe80::7%en0]:5000":          "fe80::/64",
-	} {
-		if got := hostOf(remote); got != want {
-			t.Errorf("hostOf(%q) = %q, want %q", remote, got, want)
-		}
-	}
-}
-
-func TestWrongPasswordSlowsDown(t *testing.T) {
-	t.Parallel()
-	e := start(t, password, nil)
-	e.wrongWait = time.Hour
-	b := e.dial(t)
-	b.mustAnswer("wrong-password", wrongOne, false)
-	first := e.nextAttempt()
-	b.mustAnswer("too-soon", password, false)
-	e.dial(t).mustAnswer("too-soon", password, false) // a new connection must not help
-	e.allowAttempt()
-	b.mustAnswer("wrong-password", wrongOne, false)
-	if second := e.nextAttempt(); second.Sub(first) < 30*time.Minute {
-		t.Errorf("wait grew by %v only", second.Sub(first))
-	}
-	e.allowAttempt()
-	b.mustOperate()
 	e.Close()
-	log := e.log.String()
-	if !strings.Contains(log, "attempt=2") {
-		t.Error("wrong password is not in the log as an attempt")
-	}
-	if strings.Contains(log, password) || strings.Contains(log, wrongOne) {
-		t.Error("password in the log")
+	if !strings.Contains(e.log.String(), "view mode") {
+		t.Error("ignored operation is not in the log")
 	}
 }
 
@@ -362,7 +286,7 @@ func TestWrongPasswordSlowsDown(t *testing.T) {
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
 	w := NewWaiting()
-	s := New(w, password, nil, slog.New(slog.DiscardHandler))
+	s := New(w, access.NewDemo("192.0.2.1"), nil, slog.New(slog.DiscardHandler))
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)
@@ -373,7 +297,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	}
 	w.Report("not-found")
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
-	b.mustAnswer("no-console", password, false)
+	b.mustAnswer("no-console", false)
 
 	w.mu.Lock()
 	late := w.subscribers[0]
@@ -415,8 +339,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	s.Use(next, nil)
 	(&env{surface: surface}).eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "changed" })
-	b.sensor(1, 1040, 1)                        // a repeat that was on its way
-	b.mustAnswer("no-console", password, false) // nobody operates a console that is not there yet
+	b.sensor(1, 1040, 1)              // a repeat that was on its way
+	b.mustAnswer("no-console", false) // nobody operates a console that is not there yet
 	if got := next.sent(); len(got) != 0 {
 		t.Errorf("new console got %v", got)
 	}
@@ -424,7 +348,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 
 func TestConsoleDropsOutWhileAButtonIsHeld(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	b, other := e.dial(t), e.dial(t)
 	b.mustOperate()
 	b.sensor(1, 1044, 1)
@@ -440,49 +364,34 @@ func TestConsoleDropsOutWhileAButtonIsHeld(t *testing.T) {
 	e.mu.Unlock()
 	e.eventually(t, time.Second, []operation{{1, 1044, 1}, {1, 1044, 0}})
 	other.until("nobody operates", func(m message) bool { return m.T == "status" && !m.Busy })
-	b.mustAnswer("no-console", password, false)
+	b.mustAnswer("no-console", false)
 
 	e.surface.publish(bridge.State{Rack: true})
 	b.until("console back", func(m message) bool { return m.T == "status" && m.Rack })
-	b.sensor(1, 1045, 1)                            // must be ignored
-	b.mustAnswer("wrong-password", wrongOne, false) // proves that the operation above was handled
+	b.sensor(1, 1045, 1) // must be ignored
+	other.mustOperate()
+	b.mustAnswer("busy", false) // proves that the operation above was handled
 	e.eventually(t, time.Second, []operation{{1, 1044, 1}, {1, 1044, 0}})
 	for _, m := range b.seen {
 		if m.Operating {
 			t.Errorf("browser was told it operates after the loss: %+v", m)
 		}
-		if m.T == "notice" && m.V != "no-console" && m.V != "wrong-password" {
+		if m.T == "notice" && m.V != "no-console" && m.V != "busy" {
 			t.Errorf("unexpected notice %v", m.V)
 		}
 	}
 }
 
-func (e *env) nextAttempt() time.Time {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.wrong["127.0.0.1"].next
-}
-
-func (e *env) allowAttempt() {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	a := e.wrong["127.0.0.1"]
-	a.next = time.Now()
-	e.wrong["127.0.0.1"] = a
-}
-
 func TestTakeover(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
-	e.wrongWait = 0
+	e := start(t, nil)
 	first, second := e.dial(t), e.dial(t)
 	first.mustOperate()
 	first.sensor(1, 1040, 1)
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}})
 
-	second.mustAnswer("busy", password, false)
-	second.mustAnswer("wrong-password", wrongOne, true)
-	second.mustAnswer("operating", password, true)
+	second.mustAnswer("busy", false)
+	second.mustAnswer("operating", true)
 	second.sensor(1, 1041, 1)
 	if m := first.until("loss of control", func(m message) bool { return m.T == "status" && !m.Operating }); !m.Busy {
 		t.Errorf("first browser was told %+v", m)
@@ -490,8 +399,8 @@ func TestTakeover(t *testing.T) {
 	if first.seen[len(first.seen)-1].V != "taken-over" {
 		first.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "taken-over" })
 	}
-	first.sensor(1, 1042, 1)                  // must be ignored
-	first.mustAnswer("busy", password, false) // proves that the operation above was handled
+	first.sensor(1, 1042, 1)        // must be ignored
+	first.mustAnswer("busy", false) // proves that the operation above was handled
 	second.sensor(1, 1041, 0)
 	// The release of the first browser comes before anything of the second.
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
@@ -507,7 +416,7 @@ func TestRelease(t *testing.T) {
 		{name: "connection lost", end: func(_ *testing.T, _ *env, b *browser) { b.conn.CloseNow() }},
 		{name: "page closed", end: func(_ *testing.T, _ *env, b *browser) { go b.conn.Close(websocket.StatusGoingAway, "") }},
 		{name: "stops operating", end: func(_ *testing.T, _ *env, b *browser) { b.send(map[string]any{"t": "operate", "v": false}) }},
-		{name: "taken over", end: func(t *testing.T, e *env, _ *browser) { e.dial(t).ask(password, true) }},
+		{name: "taken over", end: func(t *testing.T, e *env, _ *browser) { e.dial(t).ask(true) }},
 		{name: "server stops", end: func(_ *testing.T, e *env, _ *browser) { e.Close() }},
 		// With the real time limits. Nobody reads, so pings stay unanswered.
 		{name: "no longer answers", limit: 10 * time.Second, end: func(*testing.T, *env, *browser) {}},
@@ -515,7 +424,7 @@ func TestRelease(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := start(t, password, nil)
+			e := start(t, nil)
 			e.holdWait = time.Hour // must not be what releases the button
 			b := e.dial(t)
 			b.mustOperate()
@@ -537,7 +446,7 @@ func TestRelease(t *testing.T) {
 
 func TestOperationsKeepControl(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	e.idleAfter = 600 * time.Millisecond
 	b := e.dial(t)
 	b.mustOperate()
@@ -556,7 +465,7 @@ func TestOperationsKeepControl(t *testing.T) {
 
 func TestHeldButtonKeepsControl(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	e.idleAfter = 300 * time.Millisecond
 	b := e.dial(t)
 	b.mustOperate()
@@ -575,7 +484,7 @@ func TestHeldButtonKeepsControl(t *testing.T) {
 // answers and repeats another button. With the real time limits.
 func TestHeldButtonNeedsRepeats(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	b := e.dial(t)
 	b.mustOperate()
 	var last time.Time
@@ -605,7 +514,7 @@ func TestHeldButtonNeedsRepeats(t *testing.T) {
 // The page gives up after 5 seconds of silence.
 func TestAliveOnAQuietConnection(t *testing.T) {
 	t.Parallel()
-	b := start(t, password, nil).dial(t)
+	b := start(t, nil).dial(t)
 	b.until("status", func(m message) bool { return m.T == "status" })
 	begin := time.Now()
 	for range 2 {
@@ -618,7 +527,7 @@ func TestAliveOnAQuietConnection(t *testing.T) {
 
 func TestSlowBrowser(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	e.pingEvery = time.Hour // only the blocked write may end the connection
 	e.writeWait = time.Second
 	e.dial(t) // never reads
@@ -647,7 +556,7 @@ func TestSlowBrowser(t *testing.T) {
 
 func TestChangesAreBundled(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	e.aliveEvery = time.Hour // only count changes
 	b := e.dial(t)
 	b.until("status", func(m message) bool { return m.T == "status" })
@@ -682,7 +591,7 @@ func TestChangesAreBundled(t *testing.T) {
 
 func TestShortLossOfTheConsoleIsVisible(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	b := e.dial(t)
 	b.until("status", func(m message) bool { return m.T == "status" })
 	b.seen = nil
@@ -706,7 +615,7 @@ func TestShortLossOfTheConsoleIsVisible(t *testing.T) {
 
 func TestCardReaderIsNeverForwarded(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	b := e.dial(t)
 	b.sensor(2, 1087, 1) // in view mode
 	b.mustOperate()
@@ -716,7 +625,7 @@ func TestCardReaderIsNeverForwarded(t *testing.T) {
 	b.sensor(1, 1086, 0) // a led on a fader panel: up to the bridge
 	e.eventually(t, time.Second, []operation{{1, 1086, 0}})
 	e.Close()
-	for _, secret := range []string{"1086", "1087", "1088", password} {
+	for _, secret := range []string{"1086", "1087", "1088"} {
 		if strings.Contains(e.log.String(), secret) {
 			t.Errorf("%s is in the log", secret)
 		}
@@ -725,7 +634,7 @@ func TestCardReaderIsNeverForwarded(t *testing.T) {
 
 func TestOtherOriginIsRefused(t *testing.T) {
 	t.Parallel()
-	e := start(t, password, nil)
+	e := start(t, nil)
 	conn, response, err := websocket.Dial(t.Context(), e.url, &websocket.DialOptions{HTTPHeader: http.Header{"Origin": {"http://other.example"}}})
 	if err == nil {
 		conn.CloseNow()

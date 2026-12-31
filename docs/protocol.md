@@ -90,7 +90,7 @@ The bridge remembers which buttons (State sensors with value 1) are still presse
 
 ## WebSocket
 
-Address `/ws`. The program always sends a JSON list of messages per frame, the browser always one message per frame.
+Address `/ws`, only with the session of somebody who is logged in; without one the answer is 401. The program always sends a JSON list of messages per frame, the browser always one message per frame.
 
 Program to browser:
 
@@ -100,13 +100,14 @@ Program to browser:
 | `{"t":"label","n":1,"o":1056,"v":"PFL"}` | fixed text of a button, after `panels` |
 | `{"t":"status","rack":true,"operating":false,"busy":false,"problem":""}` | after a change; quick changes are combined. `operating`: this browser operates. `busy`: another browser operates. `problem`: empty or a code, see below |
 | `{"t":"set","n":1,"o":1104,"v":512}` | value from the console, a number or a text |
-| `{"t":"notice","v":"wrong-password"}` | only to the browser it is about: why operating was refused or has ended. A newer notice can replace one that was not sent yet |
+| `{"t":"notice","v":"busy"}` | only to the browser it is about: why operating was refused or has ended. A newer notice can replace one that was not sent yet |
 | `{"t":"alive"}` | every 2 seconds, so the page notices a connection that died silently |
 
 The program sends codes and the page holds the sentences, in every language it knows. Details such as addresses and error messages go to the log.
 
 | Code | In | Meaning |
 | --- | --- | --- |
+| `no-address-set` | problem | no manager has filled in the address of the console yet |
 | `searching` | problem | looking for the console |
 | `not-found` | problem | the console or its database cannot be reached; the program keeps trying |
 | `no-panels` | problem | no software panel has functions assigned on the console |
@@ -114,9 +115,7 @@ The program sends codes and the page holds the sentences, in every language it k
 | `no-address` | problem | the console answers but gives the panels no address; part of its software may have stopped |
 | `loading` | problem | the panels have an address, the engine is still loading them |
 | `other-program` | problem | another program uses these panels |
-| `no-password` | notice | no password has been set, so nobody can operate |
-| `wrong-password` | notice | the password is wrong |
-| `too-soon` | notice | too soon after a wrong password |
+| `no-right` | notice | this person may watch, but not or no longer operate |
 | `busy` | notice | another browser operates and `takeover` was not asked |
 | `taken-over` | notice | another browser has taken over |
 | `idle` | notice | operating ended because nothing was operated |
@@ -127,7 +126,7 @@ Browser to program:
 
 | Message | Meaning |
 | --- | --- |
-| `{"t":"operate","v":true,"password":"...","takeover":false}` | ask to operate. `takeover` takes over from another browser |
+| `{"t":"operate","v":true,"takeover":false}` | ask to operate. `takeover` takes over from another browser |
 | `{"t":"operate","v":false}` | stop operating |
 | `{"t":"sensor","n":1,"o":1104,"v":512}` | button 1 pressed or 0 released, fader 0 to 1023, encoder a signed step. While a button is held, the browser repeats the 1 every half second. Without a repeat for 1.5 seconds the program releases it and ends operating |
 
@@ -140,4 +139,23 @@ Rules:
 - Operating ends after 2 minutes without a `sensor`, and when the connection is lost. A pressed button counts as operating.
 - After a new `panels` message, all labels and values follow again.
 - A browser that stops answering is released within 10 seconds.
+- The program checks every few seconds whether the person behind a connection may still watch and operate. Somebody who was blocked or logged out is disconnected; without the right to operate, operating ends with `no-right`.
 - The card objects of the monitor panel (1086 to 1088) never go to the browser or the log.
+
+## Login, rights and settings
+
+Package `access` lets people in. The login is the authorization code flow of OpenID Connect at Microsoft, with PKCE, for one tenant. The state, the nonce and the PKCE secret of a login under way are in a cookie, so only the browser that began can finish. The program gets the ID token straight from Microsoft over TLS and checks the issuer, the audience, the expiry and the nonce. It does not check the signature, which OpenID Connect Core allows for a token that comes straight from the token endpoint (3.1.3.7, point 6).
+
+An account is recognised by its object ID (`oid`), which never changes. The name and the account name (`preferred_username`) are only shown, except that the account name decides who the first manager is.
+
+A session is a random cookie. Sessions are only in memory. They end after 24 hours without a request or an open page, and after 30 days in any case.
+
+| Address | Who | What |
+| --- | --- | --- |
+| `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
+| `GET /`, `/ws`, `/api/me` | everybody who is logged in | the page, the console, your own name and role |
+| `GET /api/manage` | managers | settings, people and login history |
+| `PUT /api/manage/settings` | managers | `{"console":"192.0.2.10","station":"Radio Example","color":"#1f56c8"}` |
+| `PUT /api/manage/users/{id}` | managers | `{"role":"watch","blocked":false}`; the roles are `watch`, `operate` and `manage` |
+
+Every address answers only under the host name of `AXUMWEB_URL`, and changes from the page of another site are refused.

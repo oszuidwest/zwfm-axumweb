@@ -1,0 +1,60 @@
+"use strict";
+/* Settings, people and the login history, for managers. */
+{
+  const { t } = Axum;
+  const $ = id => document.getElementById(id);
+  const NO_COLOR = "#cfd1d4";                  // a colour field cannot be empty; this is the colour of the bar
+  const el = (tag, parent, text = "") => { const e = document.createElement(tag); e.textContent = text; parent?.append(e); return e; };
+  const when = text => new Date(text).toLocaleString(Axum.language, { dateStyle: "medium", timeStyle: "short" });
+  const say = text => { $("message").textContent = text; };
+
+  async function ask(path = "", change) {
+    const answer = await fetch("/api/manage" + path, change && { method: "PUT", body: JSON.stringify(change) }).catch(() => null);
+    if (answer?.status === 401) return location.replace("/login");
+    if (answer?.ok) show(await answer.json());
+    else if (change) await ask();              // show again what holds
+    say(!answer?.ok ? Axum.TEXTS[Axum.language]["save." + answer?.status] || t("save.failed") : change ? t("saved") : "");
+  }
+
+  function show({ settings, users, logins }) {
+    $("console").value = settings.console;
+    $("station").value = settings.station;
+    $("color").value = settings.color || NO_COLOR;
+    Axum.brand(settings);
+    $("users").replaceChildren(...(users || []).map(person));
+    $("logins").replaceChildren(...(logins || []).map(l => {
+      const row = el("li");
+      el("time", row, when(l.time));
+      el("span", row, l.name || l.email).title = l.email;
+      return row;
+    }));
+    if (!logins?.length) el("li", $("logins"), t("noLogins"));
+  }
+
+  function person(user) {
+    const row = el("tr");
+    const name = el("td", row);
+    el("strong", name, user.name || user.email);
+    el("small", name, user.email);
+    const role = el("select", el("td", row));
+    for (const r of ["watch", "operate", "manage"]) el("option", role, t("role." + r)).value = r;
+    role.value = user.role;
+    const blocked = el("input", el("td", row));
+    blocked.type = "checkbox";
+    blocked.checked = user.blocked;
+    role.setAttribute("aria-label", t("role") + " " + user.name);
+    blocked.setAttribute("aria-label", t("blocked") + " " + user.name);
+    role.disabled = blocked.disabled = user.fixed;
+    if (user.fixed) el("small", role.parentNode, t("fixed"));
+    role.onchange = blocked.onchange = () => ask("/users/" + encodeURIComponent(user.id), { role: role.value, blocked: blocked.checked });
+    el("td", row, when(user.last_login));
+    return row;
+  }
+
+  $("settings").onsubmit = event => {
+    event.preventDefault();
+    const color = $("color").value;
+    ask("/settings", { console: $("console").value, station: $("station").value, color: color === NO_COLOR ? "" : color });
+  };
+  ask();
+}

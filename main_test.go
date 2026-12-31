@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -21,7 +20,9 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
+	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
@@ -105,8 +106,10 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	done := make(chan error, 1)
-	cfg := config{Console: console.Addr(), Password: "test", refreshEvery: 50 * time.Millisecond}
-	go func() { done <- serve(ctx, cfg, db.read, listener, slog.New(slog.DiscardHandler)) }()
+	cfg := config{refreshEvery: 50 * time.Millisecond}
+	go func() {
+		done <- serve(ctx, cfg, access.NewDemo(console.Addr()), db.read, listener, slog.New(slog.DiscardHandler))
+	}()
 
 	b := dial(t, listener.Addr().String())
 	b.wait("not-found", func(m message) bool { return m["problem"] == "not-found" })
@@ -127,7 +130,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	hold := func() {
 		t.Helper()
 		b.valueOf(1)
-		b.send(`{"t":"operate","v":true,"password":"test"}`)
+		b.send(`{"t":"operate","v":true}`)
 		b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
 		talkback(t, console, true)
 	}
@@ -251,8 +254,10 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	var log bytes.Buffer // read only after serve has ended
 	db := &database{}
 	done := make(chan error, 1)
-	cfg := config{Console: console.Addr(), Password: "test", localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}
-	go func() { done <- serve(ctx, cfg, db.read, listener, slog.New(slog.NewTextHandler(&log, nil))) }()
+	cfg := config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}
+	go func() {
+		done <- serve(ctx, cfg, access.NewDemo(console.Addr()), db.read, listener, slog.New(slog.NewTextHandler(&log, nil)))
+	}()
 	b := dial(t, listener.Addr().String())
 	want := []string{""} // no panels at first
 	check := func(step string) {
@@ -286,7 +291,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	quiet := func(step string) {
 		t.Helper()
 		db.readOften(t)
-		b.send(`{"t":"operate","v":true,"password":"test"}`)
+		b.send(`{"t":"operate","v":true}`)
 		b.wait(step, func(m message) bool { return m["operating"] == true })
 		b.send(`{"t":"operate","v":false}`)
 		b.wait(step, func(m message) bool { return m["operating"] == false })
@@ -302,7 +307,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	quiet("error")
 
 	// A change while someone holds the talkback button of module 1.
-	b.send(`{"t":"operate","v":true,"password":"test"}`)
+	b.send(`{"t":"operate","v":true}`)
 	b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
 	talkback(t, console, true)
 	db.set(nil, faderPanel(101, "New")) // B is missing at this moment
@@ -324,22 +329,77 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	}
 }
 
+// A manager fills in the address of the console, and later another one.
+func TestAddressChanges(t *testing.T) {
+	t.Parallel()
+	var consoles []*rack.Rack
+	for range 2 {
+		console, err := rack.Start(context.Background(), rack.Options{Panels: rack.Panels(1, false, false), RequestHold: time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(console.Close)
+		consoles = append(consoles, console)
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	db := &database{}
+	db.set(nil, faderPanel(101, "A"))
+	gate := access.NewDemo("")
+	cfg := config{localPort: ownPort(3), refreshEvery: time.Minute}
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg, gate, db.read, listener, slog.New(slog.DiscardHandler)) }()
+	b := dial(t, listener.Addr().String())
+	b.wait("no address yet", func(m message) bool { return m["problem"] == "no-address-set" })
+	for i, console := range consoles {
+		if err := gate.Store().SetSettings(access.Settings{Console: console.Addr()}); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			b.wait("the reason", func(m message) bool { return m["t"] == "notice" && m["v"] == "changed" })
+			talkback(t, consoles[i-1], false)
+		}
+		b.valueOf(1)
+		b.send(`{"t":"operate","v":true}`)
+		b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
+		talkback(t, console, true)
+	}
+	stop()
+	if err := <-done; err != nil {
+		t.Error(err)
+	}
+	talkback(t, consoles[1], false)
+}
+
 func TestLoadConfig(t *testing.T) {
-	tests := []struct{ name, content, want string }{
-		{"complete", `{"console":"192.0.2.10","listen":"127.0.0.1:1","password":"x"}`, ""},
-		{"only the console", `{"console":"192.0.2.10"}`, ""},
-		{"no console", `{"password":"x"}`, "address of the console"},
-		{"typo", `{"console":"192.0.2.10","pasword":"x"}`, "pasword"},
+	t.Parallel()
+	tests := []struct{ name, change, value, want string }{
+		{"complete", "", "", ""},
+		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", ""},
+		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", ""},
+		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
+		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
+		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
+		{"IP address", "AXUMWEB_URL", "http://192.0.2.10:8094", "https"},
+		{"with a path", "AXUMWEB_URL", "https://example.org/axum", "https"},
+		{"no scheme", "AXUMWEB_URL", "axum.example.org", "https"},
+		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "directory (tenant) ID"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.json")
-			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
-				t.Fatal(err)
+			t.Parallel()
+			env := map[string]string{
+				"AXUMWEB_URL": "https://axum.example.org", "AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id",
+				"AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": "boss@example.org",
 			}
-			cfg, err := loadConfig(path)
+			env[tt.change] = tt.value
+			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.Listen == "" {
+				if err != nil || cfg.listen != defaultListen || cfg.login.URL.Path != "" {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

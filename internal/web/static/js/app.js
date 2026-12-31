@@ -13,6 +13,7 @@
     asked: false,                              // the user wants to operate
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
+    role: "manage",                            // of the user; the simulator has no login
   };
   let chosen = false;                          // the user picked which panels to see
   let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
@@ -31,6 +32,7 @@
     refused() {
       notice(!state.open ? t("refusedOffline")
         : !state.rack ? t("refusedConsole")
+        : state.role === "watch" ? t("notice.no-right")
         : t("refusedView"), 3000);
     },
   });
@@ -60,6 +62,7 @@
       store.expire();
       closeDialog();
       render();
+      whoAmI();                                // the session may have ended
     },
   };
 
@@ -77,15 +80,16 @@
   }
 
   /* Why operating was refused or has ended. */
-  const REFUSALS = new Set(["no-password", "wrong-password", "too-soon", "busy", "no-console"]);
+  const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
+    if (code === "no-right") whoAmI();
     const text = Axum.sentence("notice", code);
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
       answer(text);
       if (code === "busy") $("ask-ok").focus();
     }
-    else if (["idle", "taken-over", "changed"].includes(code)) endOperating(text);
+    else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
 
@@ -181,7 +185,7 @@
   });
 
   /* ---------- Operating on and off ---------- */
-  const dialog = $("ask"), password = $("password");
+  const dialog = $("ask");
 
   function endOperating(reason) {
     controls.releaseAll();
@@ -200,14 +204,14 @@
     answer("");
     updateDialog();
     dialog.showModal();
-    password.focus();
+    $("ask-ok").focus();
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();
     if (state.waiting) return;
     state.asked = state.waiting = true;
     answer("");
-    const sent = link.send({ t: "operate", v: true, password: password.value, takeover: state.busy });
+    const sent = link.send({ t: "operate", v: true, takeover: state.busy });
     if (!sent) answer(t("askOffline"));
     clearTimeout(answer.timer);
     answer.timer = setTimeout(() => { if (state.waiting) { link.send({ t: "operate", v: false }); answer(t("askSilent")); } }, 5000);
@@ -215,7 +219,6 @@
   };
   $("ask-cancel").onclick = () => closeDialog();
   dialog.addEventListener("close", () => {
-    password.value = "";
     /* Cancelled while the request was under way: hand back at once. */
     if (state.waiting) { state.waiting = state.asked = false; link.send({ t: "operate", v: false }); }
     render();
@@ -226,7 +229,6 @@
     if (!text) return;
     state.asked = state.waiting = false;
     updateDialog();
-    password.select();
   }
   function updateDialog() {
     $("ask-busy").hidden = !state.busy;
@@ -263,12 +265,30 @@
       : state.problem || (state.busy ? t("otherOperates") : t("viewOnly")));
     $("empty").hidden = !state.open || panels.length > 0;
     write($("empty"), state.problem || t("problem.searching"));
+    $("mode").hidden = state.role === "watch";
     $("mode").disabled = !live() || !panels.length;
     $("mode").setAttribute("aria-checked", String(on));
     write($("mode-text"), t(on ? "modeOn" : "modeOff"));
     Axum.meters.run(live() && panels.some(p => p.kind === "meter" && order.includes(p.n)));
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
+
+  /* ---------- Who is looking ---------- */
+  async function whoAmI() {
+    if (query.has("demo")) return;             // simulator, without the program
+    const answer = await fetch("/api/me").catch(() => null);
+    if (answer?.status === 401) return location.replace("/login");
+    if (!answer?.ok) return;
+    const me = await answer.json();
+    state.role = me.role;
+    $("me").hidden = false;
+    $("me").querySelector("summary").textContent = me.name;
+    $("to-manage").hidden = me.role !== "manage";
+    $("logout").hidden = me.demo;
+    Axum.brand(me);
+    $("title").textContent = me.station || "Axum";
+    render();
+  }
 
   /* ---------- Start ---------- */
   const query = new URLSearchParams(location.search);
@@ -287,6 +307,7 @@
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.search = url.hash = "";
     link = new Axum.WebSocketLink(url.href, handlers);
+    whoAmI();
   }
   if (location.protocol === "file:" && !query.has("demo")) notice(t("noServer"));
   else link.start();

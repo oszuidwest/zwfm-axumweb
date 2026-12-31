@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{or .Station "Axum"}}</title>
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#cfd1d4">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/css/app.css">
+<script defer src="/js/objects.js"></script>
+<script defer src="/js/texts.js"></script>
+<script defer src="/js/login.js"></script>
+</head>
+<body class="login" data-color="{{.Color}}" data-problem="{{.Problem}}">
+<main class="card">
+  <p class="station" translate="no">{{.Station}}</p>
+  <h1 data-t="loginTitle"></h1>
+  <p class="error" id="problem" role="alert" hidden></p>
+  <a class="primary" href="/login/start" data-t="loginButton"></a>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

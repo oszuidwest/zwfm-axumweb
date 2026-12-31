@@ -22,7 +22,7 @@
 </head>
 <body data-conn="connecting" data-mode="view">
 <header class="bar" id="bar">
-  <h1 translate="no">Axum</h1>
+  <h1 id="title" translate="no">Axum</h1>
   <nav id="toggles" data-t-label="showPanels"></nav>
   <details class="demo" id="demo" hidden>
     <summary>Demo</summary>
@@ -32,11 +32,17 @@
       <button type="button" id="demo-drop" data-t="demoDrop"></button>
       <button type="button" id="demo-rack" data-t="demoRack"></button>
       <button type="button" id="demo-busy" data-t="demoBusy"></button>
-      <p><span data-t="demoPassword"></span> <strong>demo</strong></p>
     </div>
   </details>
   <div class="status" role="status"><strong id="status-main" data-t="connecting"></strong><span id="status-sub" data-t="operatingBlocked"></span></div>
   <button type="button" class="mode" id="mode" role="switch" aria-checked="false" disabled><i aria-hidden="true"></i><span id="mode-text" data-t="modeOff"></span></button>
+  <details class="me" id="me" hidden>
+    <summary translate="no"></summary>
+    <div class="me-menu">
+      <a href="/manage.html" id="to-manage" data-t="manage"></a>
+      <form action="/logout" method="post" id="logout"><button type="submit" data-t="logout"></button></form>
+    </div>
+  </details>
   <div class="notice" id="notice" role="alert" hidden><span id="notice-text"></span><button type="button" id="notice-close" data-t="close"></button></div>
 </header>
 <main>
@@ -48,8 +54,6 @@
     <h2 id="ask-title" data-t="askTitle"></h2>
     <p data-t="askText"></p>
     <p class="warn" id="ask-busy" data-t="askBusy" hidden></p>
-    <label for="password" data-t="password"></label>
-    <input type="password" id="password" name="password" autocomplete="current-password" required aria-describedby="ask-error">
     <p class="error" id="ask-error" role="alert"></p>
     <div class="ask-buttons">
       <button type="button" id="ask-cancel" data-t="cancel"></button>

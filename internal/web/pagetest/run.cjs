@@ -47,7 +47,7 @@ async function open(query = "?demo", { mock, clock, ...options } = {}) {
   p.mode = () => p.evaluate(() => document.body.dataset.mode + "/" + document.body.dataset.conn);
   p.at = async selector => { const r = await p.locator(selector).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   p.press = async selector => { await p.mouse.move(...await p.at(selector)); await p.mouse.down(); };
-  p.operate = async (word = "demo") => { await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(250); };
+  p.operate = async () => { await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(250); };
   p.fader = i => p.evaluate(i => +document.querySelectorAll(".fader")[i].getAttribute("aria-valuenow"), i);
   p.shot = name => SHOTS && p.screenshot({ path: path.join(SHOTS, name + ".png") });
   return p;
@@ -93,12 +93,13 @@ const parts = {
     check("fader stays where it is", await p.fader(0) === before);
     check("the page explains why", /only viewing/.test(await p.innerText("#notice")));
 
-    await p.operate("wrong");
-    check("wrong password: message, still view-only", /not correct/.test(await p.innerText("#ask-error")) && await p.mode() === "view/ok");
-    await p.shot("1440-password");
-    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
-    check("right password: operating", await p.mode() === "operate/ok");
-    check("password is gone from the field", await p.inputValue("#password") === "");
+    await p.click("#mode");
+    check("asks first, and says that it is live", await p.isVisible("#ask") && /on air/.test(await p.innerText("#ask")) && await p.mode() === "view/ok");
+    await p.shot("1440-ask");
+    await p.click("#ask-cancel");
+    check("cancelled: still view-only", await p.isHidden("#ask") && await p.mode() === "view/ok" && !await p.evaluate(() => Axum.sim.log.some(m => m.t === "operate" && m.v)));
+    await p.operate();
+    check("confirmed: operating", await p.mode() === "operate/ok");
     await p.shot("1440-operating");
   },
 
@@ -227,7 +228,7 @@ const parts = {
     check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
-    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
+    await p.click("#ask-ok"); await p.waitForTimeout(250);
     check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
     await p.click("#mode"); await p.waitForTimeout(80);
     check("switched off by the user: no message", await p.mode() === "view/ok" && await p.isHidden("#notice"));
@@ -236,7 +237,7 @@ const parts = {
 
   async "Two minutes without use"(check) {
     const p = await open("?demo", { clock: true });
-    await p.clock.runFor(1000); await p.click("#mode"); await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.clock.runFor(300);
+    await p.clock.runFor(1000); await p.click("#mode"); await p.click("#ask-ok"); await p.clock.runFor(300);
     for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
       await p.press(selector);
       await p.clock.runFor(180000);
@@ -285,18 +286,18 @@ const parts = {
 
   async "WebSocket"(check) {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, label(1056, "PFL"), status(), set(1104, 512)],
-      msg => !msg.v ? [status()] : msg.password !== "x" ? [status(), notice("wrong-password")] : [status({ operating: true })]);
+      msg => [status({ operating: msg.v })]);
     const p = await open("", { mock }), { got, sockets } = mock;
     check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
     check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
-    await p.operate("x"); got.length = 0;
+    await p.operate(); got.length = 0;
     await p.press('button[aria-label="PFL, strip 1"]'); await p.waitForTimeout(50);
     check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
     await sockets.at(-1).close(); await p.waitForTimeout(100);
     check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
     await p.mouse.up(); await p.waitForTimeout(1200);
     check("new socket, view-only, nothing sent afterwards", sockets.length === 2 && await p.mode() === "view/ok" && same(mock.sent(), [[1, 1056, 1]]), [sockets.length, got]);
-    await p.operate("x"); await p.press(".fader");
+    await p.operate(); await p.press(".fader");
     await p.waitForTimeout(7000);
     check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
     mock.silent = true; await p.waitForTimeout(6800);
@@ -336,7 +337,7 @@ const parts = {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 500), set(1064, 1), set(1072, 1), set(1084, 1), label(1084, "Air")], msg => reply(msg));
     const p = await open("", { mock });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(60); };
-    const ask = async word => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(80); };
+    const ask = async () => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(80); };
     const lamp = i => p.evaluate(i => { const e = document.querySelectorAll(".led")[i]; return { text: e.nextSibling.textContent, on: e.classList.contains("on"), color: getComputedStyle(e).backgroundColor }; }, i);
     const [first, second, fourth] = [await lamp(0), await lamp(1), await lamp(3)];
     check("lamp without a label is blank but lights up", first.text === "" && first.on, first);
@@ -344,28 +345,28 @@ const parts = {
     check("button without a colour from the console: red, as in the original", await p.evaluate(() => document.querySelector('button[aria-label="Button 7, strip 1"]').dataset.color) === "2");
 
     reply = () => [status()];
-    await ask("x");
+    await ask();
     check("a status without operating is no refusal", await p.innerText("#ask-error") === "" && await p.innerText("#ask-ok") === "Waiting…");
-    for (const [code, words] of [["wrong-password", /not correct/], ["too-soon", /Too soon/], ["no-password", /No password has been set/], ["no-console", /nobody can operate now/], ["brand-new", /was refused/]]) {
+    for (const [code, words] of [["no-console", /nobody can operate now/], ["brand-new", /was refused/]]) {
       await send(notice(code));
       check(`refusal ${code}: its own sentence`, words.test(await p.innerText("#ask-error")), await p.innerText("#ask-error"));
-      if (code !== "brand-new") await ask("x");
+      if (code !== "brand-new") await ask();
     }
     reply = msg => msg.takeover ? [status({ operating: true })] : [notice("busy")];
-    await ask("x");
-    check("refusal busy: offers to take over, password stays", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.inputValue("#password") === "x" && await p.evaluate(() => document.activeElement.id) === "ask-ok");
+    await ask();
+    check("refusal busy: offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.evaluate(() => document.activeElement.id) === "ask-ok");
     await p.click("#ask-ok"); await p.waitForTimeout(80);
     check("taken over: operating", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
     await send(notice("taken-over")); await send(status({ busy: true }));
     check("notice before status: the reason stays", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     reply = msg => msg.v ? [status({ operating: true })] : [status()];
-    for (const [code, words] of [["idle", /nothing was used for 2 minutes/], ["changed", /panels on the console have changed/]]) {
-      await ask("x"); await send(status());
+    for (const [code, words] of [["idle", /nothing was used for 2 minutes/], ["changed", /panels on the console have changed/], ["no-right", /not operate/]]) {
+      await ask(); await send(status());
       check(`status before notice ${code}: first only that it ended`, await p.innerText("#notice-text") === "Operating has ended.", await p.innerText("#notice"));
       await send(notice(code));
       check(`then the reason ${code}`, words.test(await p.innerText("#notice")), await p.innerText("#notice"));
     }
-    await ask("x"); mock.got.length = 0;
+    await ask(); mock.got.length = 0;
     reply = () => [status({ rack: false, problem: "no-connection" })];
     await send(status({ rack: false, operating: true, problem: "no-connection" }));
     check("console lost while the program still counts us as operator: the page hands back", await p.mode() === "view/lost" && mock.got.some(msg => msg.t === "operate" && msg.v === false), mock.got);
@@ -411,6 +412,63 @@ const parts = {
       }).map(e => e.textContent));
       check("button texts stay on the flat middle of the button", !wide.length, wide);
     }
+  },
+
+  async "Rights on the page"(check) {
+    let me = { name: "Sam", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, status401 = false;
+    const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 512)]);
+    const attach = async p => {
+      await mock.attach(p);
+      await p.route("**/api/me", route => status401 ? route.fulfill({ status: 401 }) : route.fulfill({ json: me }));
+      await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
+    };
+    const p = await open("", { mock: { attach } });
+    check("may only watch: no switch, no way to the management page", await p.isHidden("#mode") && await p.isHidden("#to-manage") && await p.innerText("#title") === "Radio Example");
+    await p.press('button[aria-label="PFL, strip 1"], .sw'); await p.mouse.up();
+    check("a button explains who can help, and sends nothing", /Ask a manager/.test(await p.innerText("#notice")) && !mock.sent().length, await p.innerText("#notice"));
+    me = { ...me, role: "manage" };
+    await p.reload(); await p.waitForTimeout(500);
+    check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
+    status401 = true;
+    await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
+    check("session ended: to the login page", p.url().endsWith("/login"), p.url());
+    check("no errors", !p.errors.length, p.errors);
+  },
+
+  async "Management page"(check) {
+    const data = {
+      settings: { console: "192.0.2.1", station: "Radio Example", color: "" },
+      users: [
+        { id: "a", name: "Boss <b>", email: "boss@example.org", role: "manage", blocked: false, fixed: true, last_login: "2026-01-02T10:00:00Z" },
+        { id: "b/c", name: "Sam", email: "sam@example.org", role: "watch", blocked: false, fixed: false, last_login: "2026-01-02T09:00:00Z" },
+      ],
+      logins: [{ time: "2026-01-02T10:00:00Z", name: "Boss <b>", email: "boss@example.org" }],
+    };
+    const sent = [];
+    let refuse = 0;
+    const attach = p => p.route("**/api/manage**", route => {
+      const r = route.request();
+      if (r.method() === "PUT") {
+        sent.push([new URL(r.url()).pathname, r.postDataJSON()]);
+        if (refuse) return route.fulfill({ status: refuse });
+        if (r.url().endsWith("/settings")) data.settings = r.postDataJSON(); else Object.assign(data.users[1], r.postDataJSON());
+      }
+      return route.fulfill({ json: data });
+    });
+    const p = await open("manage.html", { mock: { attach } });
+    const role = p.locator("#users select").nth(1);
+    check("shows settings, people and logins, names as plain text", await p.inputValue("#console") === "192.0.2.1" && await p.locator("#users tr").count() === 2 && /Boss <b>/.test(await p.innerText("#logins")));
+    check("the first manager is fixed", await p.locator("#users select").first().isDisabled() && await p.locator("#users input").first().isDisabled());
+    await role.selectOption("operate"); await p.waitForTimeout(100);
+    check("another role is saved at once", same(sent.pop(), ["/api/manage/users/b%2Fc", { role: "operate", blocked: false }]) && await p.innerText("#message") === "Saved.", await p.innerText("#message"));
+    await p.fill("#station", "Radio Two"); await p.click("#settings button"); await p.waitForTimeout(100);
+    check("settings are saved; no colour chosen stays no colour", same(sent.pop(), ["/api/manage/settings", { console: "192.0.2.1", station: "Radio Two", color: "" }]));
+    refuse = 400;
+    await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
+    check("refused: says so and shows what holds", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "192.0.2.1", [await p.innerText("#message"), await p.inputValue("#console")]);
+    check("no errors", !p.errors.length, p.errors);
+    await p.setViewportSize({ width: 390, height: 844 });
+    check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
   },
 
   async "Languages and names"(check) {

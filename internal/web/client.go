@@ -14,11 +14,11 @@ import (
 
 // client is one connected browser.
 type client struct {
-	conn *websocket.Conn
-	addr string
-	host string
-	wake chan struct{} // there is something to send
-	gone chan struct{} // the console dropped out
+	conn  *websocket.Conn
+	addr  string
+	token string        // session
+	wake  chan struct{} // there is something to send
+	gone  chan struct{} // the console dropped out
 
 	// Guarded by Server.mu.
 	unsubscribe func()
