@@ -65,7 +65,7 @@
       {{end}}
     </ol>
   </section>
-  <p class="version">zwfm-axumweb {{.Version}}{{if .NewVersion}} <a href="https://github.com/oszuidwest/zwfm-axumweb/releases/latest"><span data-t="newVersion"></span> {{.NewVersion}}</a>{{end}}</p>
+  <p class="version">zwfm-axumweb {{.Version}}{{if and .Latest (ne .Latest .Version)}} <a href="https://github.com/oszuidwest/zwfm-axumweb/releases/latest"><span data-t="newVersion"></span> {{.Latest}}</a>{{end}}</p>
 </main>
 <noscript>This page needs JavaScript.</noscript>
 </body>

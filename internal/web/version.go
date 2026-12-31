@@ -32,14 +32,6 @@ func (s *Server) followReleases() {
 	}
 }
 
-// newVersion returns the latest release when that is another one than this, or nothing.
-func (s *Server) newVersion() string {
-	if tag, _ := s.latest.Load().(string); tag != Version {
-		return tag
-	}
-	return ""
-}
-
 // released reports whether this is a normal release: not a build of a developer and not a
 // trial version like v1.0.0-beta.1, which is newer than the latest release.
 func released() bool { return strings.HasPrefix(Version, "v") && !strings.Contains(Version, "-") }

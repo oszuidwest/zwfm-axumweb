@@ -16,22 +16,23 @@ Open http://127.0.0.1:8094. This is a simulated console inside the program; noth
 
 ## Use it with your console
 
-You need a Linux computer with Docker that can reach the console, an organization in Microsoft Entra ID, and an address with https for the page, such as `https://axum.example.org`. The steps below use a Cloudflare tunnel for that address.
+You need a Linux computer with Docker and Docker Compose that can reach the console, an organization in Microsoft Entra ID, and an address with https for the page, such as `https://axum.example.org`. The steps below use a Cloudflare tunnel for that address, with a domain that is on Cloudflare.
 
-1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret. People can log in at the addresses that have a redirect URI there, and nowhere else.
-2. Make a tunnel in the Cloudflare dashboard, with `axum.example.org` as its public hostname and `http://127.0.0.1:8094` as the service. Copy the token of the tunnel.
+1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret. Copy its *Value* right away, because Microsoft shows it only once. People can log in at the addresses that have a redirect URI there, and nowhere else.
+2. Make a tunnel in the Cloudflare dashboard and copy its token. It is the long code in the installation command that Cloudflare shows; you do not need to run that command.
 3. Put [docker-compose.yml](docker-compose.yml) and [.env.example](.env.example) in a folder on the computer. Rename `.env.example` to `.env` and fill it in:
 
    | Variable | Meaning |
    | --- | --- |
    | `AXUMWEB_TENANT_ID` | directory (tenant) ID of your organization |
    | `AXUMWEB_CLIENT_ID` | application (client) ID |
-   | `AXUMWEB_CLIENT_SECRET` | client secret |
+   | `AXUMWEB_CLIENT_SECRET` | *Value* of the client secret |
    | `AXUMWEB_ADMIN` | object ID of the first manager: in the Entra admin center under *Users*, on the page of that person |
    | `TUNNEL_TOKEN` | token of the tunnel |
 
 4. Start it with `docker compose up -d`.
-5. Log in as the first manager, open *Manage* and fill in the address of the console.
+5. Add a route to the tunnel in the Cloudflare dashboard: a published application with the hostname `axum.example.org` and the service URL `http://127.0.0.1:8094`.
+6. Log in as the first manager, open *Manage* and fill in the address of the console.
 
 With another reverse proxy, leave `cloudflared` out of `docker-compose.yml` and send the https address to `http://127.0.0.1:8094`. The proxy must pass on WebSocket connections, and the host name unchanged, because the program sends people back from Microsoft to the name that their browser asked for.
 
@@ -91,7 +92,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Development
 
-`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` (`127.0.0.1:8094`) sets where the program listens and `AXUMWEB_DATA` (`axumweb.json`) where it keeps its data. To log in without https, add the redirect URI `http://localhost:8094/login/callback` and open http://localhost:8094.
+`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` (`127.0.0.1:8094`) sets where the program listens and `AXUMWEB_DATA` (`axumweb.json`) where it keeps its data. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
 
 `go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
 

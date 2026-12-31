@@ -78,14 +78,14 @@ func (s *Server) routes() *http.ServeMux {
 		}
 		s.show(w, "manage.html", map[string]any{
 			"Data": s.gate.Store().Data(), "Roles": access.Roles, "Demo": s.gate.Demo(), "Problem": r.URL.Query().Get("problem"),
-			"Version": Version, "NewVersion": s.newVersion(),
+			"Version": Version, "Latest": s.latest.Load(),
 		})
 	})
 	mux.HandleFunc("POST /manage/{name...}", s.change)
 	return mux
 }
 
-// status is for monitoring: whether the program runs and whether it has contact with the console.
+// status is for monitoring: whether the program runs and whether the panels can be operated.
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 	s.mu.Lock()
 	surface := s.source.surface

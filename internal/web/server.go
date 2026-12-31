@@ -150,7 +150,7 @@ func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Log
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.handler = http.NewCrossOriginProtection().Handler(s.routes()) // no changes from another site
-	if released() && !gate.Demo() { // the demo contacts nobody
+	if released() && !gate.Demo() {                                 // the demo contacts nobody
 		s.handlers.Go(s.followReleases)
 	}
 	return s
