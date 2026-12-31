@@ -366,7 +366,7 @@ func (b *Bridge) handle(m mambanet.Message, now time.Time) {
 		}
 		b.out = append(b.out, replies...)
 	}
-	b.refresh()
+	b.checkAddresses(now)
 }
 
 // announced looks at the announcement of a node. The gateway never sends our own

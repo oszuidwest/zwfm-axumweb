@@ -470,12 +470,15 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	b.connected, b.missing = true, start
+	b.connected, b.missing = true, start.Add(-time.Minute)
 	for i, n := range b.nodes {
-		b.handle(assignment(n.Identity, uint32(8+i)), start)
+		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 	}
 	n := b.nodes[0]
-	n.held[button] = true
+	n.pressed[button] = true
+	// The console takes the address and gives it back before the next tick.
+	b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
+	b.handle(assignment(n.Identity, 8), start)
 	release, err := n.operation(button, 0)
 	if err != nil {
 		t.Fatal(err)
