@@ -483,7 +483,11 @@ func (b *Bridge) refresh() {
 		b.warned = false
 	} else { // nothing can be operated now, so held buttons of every panel wait
 		for _, n := range b.nodes {
-			maps.Copy(n.held, n.pressed)
+			for number := range n.pressed {
+				if n.values[number] != 0.0 { // off: a late release could switch it on again
+					n.held[number] = true
+				}
+			}
 			clear(n.pressed)
 		}
 	}

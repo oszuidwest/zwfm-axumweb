@@ -497,46 +497,59 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 }
 
 // When another panel loses its address the page can no longer operate, so the button has to be
-// released once that panel is back. The panel with the button was loaded all the time.
+// released once that panel is back. The panel with the button was loaded all the time. When the
+// press has switched the lamp off, a late release would switch it on again.
 func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
 	t.Parallel()
-	const button = 1044
-	b := unconnected(t)
-	start := time.Now()
-	b.connected, b.missing = true, start.Add(-time.Minute)
-	for i, n := range b.nodes {
-		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
-	}
-	on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
-	b.handle(on, start)
-	if err := b.Sensor(1, button, 1); err != nil {
-		t.Fatal(err)
-	}
-	b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
-	if err := b.Sensor(1, button, 0); err == nil {
-		t.Error("still operating while a panel has no address")
-	}
-	b.outgoing()
-	b.handle(assignment(monitor1, 9), start)
-	release, err := b.nodes[0].operation(button, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var releases []int
-	for second := 1; second <= 4; second++ {
-		now := start.Add(time.Duration(second) * time.Second)
-		b.handle(on, now)
-		if err := b.tick(now); err != nil {
-			t.Fatal(err)
-		}
-		for _, m := range b.outgoing() {
-			if slices.Equal(m.Data, release.Data) {
-				releases = append(releases, second)
+	const button = 1060
+	for _, tt := range []struct {
+		name     string
+		lamp     uint32
+		released []int // after how many seconds
+	}{
+		{"lamp on", 1, []int{3}},
+		{"lamp off", 0, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := unconnected(t)
+			start := time.Now()
+			b.connected, b.missing = true, start.Add(-time.Minute)
+			for i, n := range b.nodes {
+				b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 			}
-		}
-	}
-	if !slices.Equal(releases, []int{3}) {
-		t.Errorf("released after %v seconds, want once after 3", releases)
+			lamp := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(tt.lamp, 1))
+			b.handle(lamp, start)
+			if err := b.Sensor(1, button, 1); err != nil {
+				t.Fatal(err)
+			}
+			b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
+			if err := b.Sensor(1, button, 0); err == nil {
+				t.Error("still operating while a panel has no address")
+			}
+			b.outgoing()
+			b.handle(assignment(monitor1, 9), start)
+			release, err := b.nodes[0].operation(button, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var released []int
+			for second := 1; second <= 12; second++ {
+				now := start.Add(time.Duration(second) * time.Second)
+				b.handle(announcement(mambanet.Identity{Manufacturer: 1, Product: 13, Unique: 1}, mambanet.ServiceValid|mambanet.ServiceEngine), now)
+				if err := b.tick(now); err != nil {
+					t.Fatal(err)
+				}
+				for _, m := range b.outgoing() {
+					if slices.Equal(m.Data, release.Data) {
+						released = append(released, second)
+					}
+				}
+			}
+			if !slices.Equal(released, tt.released) {
+				t.Errorf("released after %v seconds, want %v", released, tt.released)
+			}
+		})
 	}
 }
 
