@@ -174,7 +174,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 
 	stopping := time.Now()
 	stop()
-	if d := time.Since(stopping); d > closeTimeout {
+	if d := time.Since(stopping); d > 10*time.Second { // Docker waits no longer
 		t.Errorf("stopping took %v", d)
 	}
 	talkback(t, console, false)
@@ -371,7 +371,7 @@ func TestLoadConfig(t *testing.T) {
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || cfg.data != defaultData || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+				if err != nil || cfg.listen != defaultListen || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

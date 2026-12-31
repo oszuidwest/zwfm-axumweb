@@ -29,19 +29,16 @@ import (
 
 const (
 	defaultListen = "127.0.0.1:8094"
-	defaultData   = "axumweb.json"
+	dataFile      = "axumweb.json" // the users and settings
 	gatewayPort   = "34848"
 	localPort     = 34849 // always the same, see bridge.Config
 	retryMax      = 30 * time.Second
 	refreshEvery  = time.Minute
 	addressEvery  = time.Second
-	// Windows ends the program 5 seconds after its window is closed.
-	closeTimeout = 4 * time.Second
 )
 
 type config struct {
 	listen string
-	data   string // file with the users and settings
 	login  access.Config
 	admin  string
 
@@ -54,8 +51,7 @@ var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA
 // loadConfig reads the environment. What a manager can change is on the page instead.
 func loadConfig(env func(string) string) (config, error) {
 	cfg := config{
-		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), data: cmp.Or(env("AXUMWEB_DATA"), defaultData),
-		localPort: localPort, refreshEvery: refreshEvery,
+		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), localPort: localPort, refreshEvery: refreshEvery,
 	}
 	var missing []string
 	need := func(name string) string {
@@ -246,17 +242,8 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	log.Info("stopping")
 	_ = httpServer.Close()
 	server.Close() // releases pressed buttons, so before disconnecting
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		if stop != nil {
-			stop()
-		}
-	}()
-	select {
-	case <-closed:
-	case <-time.After(closeTimeout):
-		log.Warn("the connection with the console did not close in time")
+	if stop != nil {
+		stop()
 	}
 	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
 		return err
@@ -282,7 +269,7 @@ func run(ctx context.Context, demo bool, log *slog.Logger) error {
 		if cfg, err = loadConfig(os.Getenv); err != nil {
 			return err
 		}
-		store, err := access.Open(cfg.data, cfg.admin)
+		store, err := access.Open(dataFile, cfg.admin)
 		if err != nil {
 			return err
 		}
@@ -300,8 +287,8 @@ func main() {
 	demo := flag.Bool("demo", false, "use a simulated console, without settings and without a login")
 	flag.Parse()
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
-	// Closing the console window on Windows arrives as SIGTERM. A second Ctrl+C
-	// does nothing, because held buttons must be released first.
+	// Docker stops the program with SIGTERM. A second signal does nothing, because
+	// held buttons must be released first.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, *demo, log)
 	stop()

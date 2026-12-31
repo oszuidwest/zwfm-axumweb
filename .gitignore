@@ -1,4 +1,4 @@
-/dist/
+/.env
 /axumweb.json
 *.cap
 /local/

@@ -1,0 +1,33 @@
+---
+services:
+  axumweb:
+    image: ghcr.io/oszuidwest/zwfm-axumweb:latest
+    container_name: axumweb
+    # The console knows the program by its address and UDP port, so Docker must not change them.
+    network_mode: host
+    environment: # from .env
+      - AXUMWEB_TENANT_ID
+      - AXUMWEB_CLIENT_ID
+      - AXUMWEB_CLIENT_SECRET
+      - AXUMWEB_ADMIN
+    volumes:
+      - data:/data
+    restart: unless-stopped
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: axumweb-cloudflared
+    network_mode: host
+    command: tunnel run
+    environment:
+      - TUNNEL_TOKEN
+    restart: unless-stopped
+    logging: *logging
+
+volumes:
+  data:

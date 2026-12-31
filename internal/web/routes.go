@@ -3,6 +3,7 @@
 package web
 
 import (
+	"encoding/json"
 	"errors"
 	"html/template"
 	"io/fs"
@@ -10,9 +11,13 @@ import (
 	"net/url"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
+	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 )
 
 const maxBody = 4096
+
+// Version is filled in when a release is built.
+var Version = "dev"
 
 // The login and the management page are filled in here, from what the program knows at
 // that moment. The console page is a plain file: all it shows comes over /ws.
@@ -26,10 +31,11 @@ func (s *Server) routes() *http.ServeMux {
 	files := http.FileServerFS(static)
 	mux := http.NewServeMux()
 
-	// Without a login. These files say nothing about the console.
+	// Without a login. This says nothing about people or panels.
 	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
+	mux.HandleFunc("GET /status", s.status)
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.gate.Check(s.gate.Token(r)); ok {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -75,10 +81,29 @@ func (s *Server) routes() *http.ServeMux {
 		}
 		s.show(w, "manage.html", map[string]any{
 			"Data": s.gate.Store().Data(), "Roles": access.Roles, "Demo": s.gate.Demo(), "Problem": r.URL.Query().Get("problem"),
+			"Version": Version,
 		})
 	})
 	mux.HandleFunc("POST /manage/{name...}", s.change)
 	return mux
+}
+
+// status is for monitoring: whether the program runs and whether the panels can be operated.
+func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	surface := s.source.surface
+	s.mu.Unlock()
+	first := make(chan bridge.State, 1)
+	cancel := surface.Subscribe(func(state bridge.State, _ []bridge.Update) {
+		select {
+		case first <- state:
+		default:
+		}
+	})
+	defer cancel()
+	state := <-first
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"console": state.Rack, "problem": state.Problem, "version": Version}) // the caller may be gone
 }
 
 // ServeHTTP sets what holds for every answer.
@@ -88,8 +113,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	// Another site must not show the page in a frame: a click there would operate the console.
+	// The management page asks GitHub which release is the latest.
 	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+
-		"; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		" https://api.github.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	s.handler.ServeHTTP(w, r)
 }
 
