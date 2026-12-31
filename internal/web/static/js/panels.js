@@ -78,25 +78,28 @@
     if (vertical) e.setAttribute("aria-orientation", "vertical");
   }
 
-  function frame(panel, cls) {
-    const root = el("section", "panel " + cls);
-    const id = "panel-title-" + panel.n;
-    root.setAttribute("aria-labelledby", id);
-    const head = el("div", "panel-head", root);
-    el("h2", "", head, panel.title).id = id;
-    el("span", "stale-tag", head, t("stale"));
-    return root;
-  }
-
   /* A panel drawn as on the console: root holds the scaled plate, body holds the controls. */
   function plate(panel, cls, art = "") {
-    const root = frame(panel, "drawn " + cls);
-    const board = el("div", "plate");
-    board.append(...root.childNodes);
-    root.append(board);
+    const root = el("section", "panel " + cls), board = el("div", "plate", root), head = el("div", "panel-head", board);
+    const id = "panel-title-" + panel.n;
+    root.setAttribute("aria-labelledby", id);
+    el("h2", "", head, panel.title).id = id;
+    el("span", "stale-tag", head, t("stale"));
     const body = el("div", "body", board);
     body.innerHTML = art;
     return [root, body];
+  }
+
+  /* Display with two lines. The function it returns shows a text on one of them, centred on whole characters. */
+  function display(parent, x, y) {
+    const lcd = place(el("div", "lcd", parent), x, y, 77, 32);
+    lcd.translate = false;
+    const lines = [el("span", "", lcd), el("span", "", lcd)];
+    return (i, v) => {
+      const text = v === undefined ? "" : String(v).slice(0, 8).trim();
+      lines[i].textContent = " ".repeat((8 - text.length) >> 1) + text;
+      return text;
+    };
   }
 
   const RED_LAMPS = new Set([0, 2, 3]);        // the first, third and fourth lamp of a strip are red ones
@@ -108,12 +111,9 @@
     const where = t("strip", { strip: number });
     const root = el("div", "strip", parent);
     root.setAttribute("role", "group");
-    const lcd = place(el("div", "lcd", root), x + 65.5, 63, 77, 32);
-    lcd.translate = false;
-    const lines = [el("span", "", lcd), el("span", "", lcd)];
-    lines.forEach((line, i) => store.watch(n, FBP.display(s, i), v => {
-      const text = v === undefined ? "" : String(v).slice(0, 8).trim();
-      line.textContent = " ".repeat((8 - text.length) >> 1) + text;      // centred on whole characters
+    const show = display(root, x + 65.5, 63);
+    range(0, 1).forEach(i => store.watch(n, FBP.display(s, i), v => {
+      const text = show(i, v);
       if (i === 0) root.setAttribute("aria-label", oneLine(`${where} ${text}`));
     }));
     encoder(root, ctx, n, FBP.encoder(s), FBP.encoderPush(s), where, { minus: [x + 68, 149], cap: [x + 88, 143], plus: [x + 120, 149] });
@@ -215,12 +215,12 @@
   }
 
   function emptyPanel(panel) {
-    const [root, body] = panel.kind === "meter" ? [frame(panel, "meters empty")] : plate(panel, (panel.kind === "fader" ? "fbp" : "crm") + " empty");
-    el("p", "", body ?? root, t("notConfigured"));
+    const [root, body] = plate(panel, (panel.kind === "fader" ? "fbp" : "crm") + " empty");
+    el("p", "", body, t("notConfigured"));
     return root;
   }
 
-  Axum.frame = frame;
+  Object.assign(Axum, { plate, place, display });
   Axum.emptyPanel = emptyPanel;
   Axum.builders = { fader: faderPanel, monitor: monitorPanel };
 }

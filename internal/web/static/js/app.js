@@ -159,17 +159,16 @@
   }
 
   /* ---------- Which panels are on screen ---------- */
-  /* Drawn panels are 1024 high and scale as a whole; the meter panel has a fixed width and follows their height. */
-  const WIDTH = { fader: 392, monitor: 246 }, HEIGHT = 1024, METER_WIDTH = 320, GAP = 2, EDGE = 8;
+  /* Panels are 1024 high and scale as a whole. */
+  const WIDTH = { fader: 392, monitor: 246, meter: 246 }, HEIGHT = 1024, GAP = 2, EDGE = 8;
   const NARROW = 0.75;                         // panels do not get smaller than this to make room for another one
   const LOW = 0.6;                             // on a very low screen the page scrolls instead
 
   function scales(list) {
-    const kinds = list.map(n => panels.find(p => p.n === n).kind);
-    const drawn = kinds.reduce((sum, kind) => sum + (WIDTH[kind] || 0), 0);
-    const room = document.documentElement.clientWidth - 2 * EDGE - GAP * (kinds.length - 1) - METER_WIDTH * kinds.filter(kind => kind === "meter").length;
+    const width = list.reduce((sum, n) => sum + WIDTH[panels.find(p => p.n === n).kind], 0);
+    const room = document.documentElement.clientWidth - 2 * EDGE - GAP * (list.length - 1);
     return {
-      byWidth: drawn ? room / drawn : room < 0 ? 0 : Infinity,
+      byWidth: room / width,
       byHeight: Math.max(LOW, (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT),
     };
   }
