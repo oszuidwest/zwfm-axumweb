@@ -358,6 +358,7 @@ func TestLoadConfig(t *testing.T) {
 		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", ""},
 		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", ""},
 		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443?", ""},
+		{"the same without encryption", "AXUMWEB_URL", "http://localhost:80", ""},
 		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
@@ -378,7 +379,7 @@ func TestLoadConfig(t *testing.T) {
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || !slices.Contains([]string{"https://axum.example.org", "http://localhost:8094"}, cfg.login.URL.String()) || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+				if err != nil || cfg.listen != defaultListen || !slices.Contains([]string{"https://axum.example.org", "http://localhost:8094", "http://localhost"}, cfg.login.URL.String()) || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {
