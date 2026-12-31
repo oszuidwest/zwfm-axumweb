@@ -4,7 +4,6 @@ package web
 
 import (
 	"encoding/json"
-	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -77,16 +76,15 @@ func TestLevel(t *testing.T) {
 	if len(m) != 2 || json.Unmarshal(m[1], &want) != nil || !slices.Equal(curve, want) {
 		t.Errorf("the page has another curve: %s", m)
 	}
-	closed := math.Inf(-1)
 	for _, tt := range []struct {
 		position float64
 		top      int
-		want     float64
+		want     any // nil: closed
 	}{
-		{1023, 10, 10}, {1023, 0, 0}, {815, 10, 0}, {815, 0, -10}, {472, 10, -15}, {36, 0, -79.4}, {31, 10, -78.8},
-		{0, 10, closed}, {30, 10, closed}, {35, 0, closed},
+		{1023, 10, 10.0}, {1023, 0, 0.0}, {815, 10, 0.0}, {815, 0, -10.0}, {472, 10, -15.0}, {36, 0, -79.4}, {31, 10, -78.8},
+		{0, 10, nil}, {30, 10, nil}, {35, 0, nil},
 	} {
-		got := closed
+		var got any
 		if db := level(tt.position, tt.top); db != nil {
 			got = *db
 		}
