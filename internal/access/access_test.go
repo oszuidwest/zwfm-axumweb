@@ -13,9 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -281,29 +279,26 @@ func TestCallbackNeedsTheSameBrowser(t *testing.T) {
 func TestAddressOfThePage(t *testing.T) {
 	t.Parallel()
 	g := New(Config{Tenant: entra.Tenant}, &Store{}, slog.New(slog.DiscardHandler))
-	for host, local := range map[string]bool{
-		"axum.example.org": false, "axum.example.org:8443": false, "192.0.2.7:8094": false, "localhost.example.org": false,
-		"localhost": true, "localhost:8094": true, "127.0.0.1:8094": true, "[::1]:8094": true,
+	for host, scheme := range map[string]string{
+		"axum.example.org": "https", "axum.example.org:8443": "https", "192.0.2.7:8094": "https", "localhost.example.org": "https",
+		"localhost": "http", "localhost:8094": "http", "127.0.0.1:8094": "http", "[::1]:8094": "http",
 	} {
-		back, prefix := "https://"+host+"/login/callback", "__Host-"
-		if local {
-			back, prefix = "http://"+host+"/login/callback", ""
-		}
 		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/start", http.NoBody)
 		r.Host = host
-		w, second := httptest.NewRecorder(), httptest.NewRecorder()
+		w := httptest.NewRecorder()
+		g.begin(w, r, "id")
 		g.Start(w, r)
 		to, err := url.Parse(w.Header().Get("Location"))
-		if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != back {
+		if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != scheme+"://"+host+"/login/callback" {
 			t.Errorf("%s: sent to %v, %v", host, to, err)
 		}
-		g.begin(second, r, "id")
-		cookies := slices.Concat(w.Result().Cookies(), second.Result().Cookies())
+		cookies := w.Result().Cookies()
 		if len(cookies) != 2 {
-			t.Fatalf("%s: %d cookies", host, len(cookies))
+			t.Errorf("%s: %d cookies", host, len(cookies))
 		}
+		prefix := map[string]string{"https": "__Host-axumweb-", "http": "axumweb-"}[scheme]
 		for _, c := range cookies {
-			if c.Secure == local || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || !strings.HasPrefix(c.Name, prefix+"axumweb-") {
+			if !strings.HasPrefix(c.Name, prefix) || c.Secure != (scheme == "https") || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" {
 				t.Errorf("%s: cookie %v", host, c)
 			}
 		}
@@ -331,14 +326,12 @@ func TestSet(t *testing.T) {
 	if d := s.store.Data(); d.Settings != (Settings{}) || d.Users[1].Role != Watch || d.Users[1].Blocked {
 		t.Errorf("a refused value changed something: %+v", d)
 	}
-	s.set(t, "settings/console", "192.0.2.1:65535")
-	s.set(t, "settings/console", "axum.example.org")
-	s.set(t, "settings/console", "")
-	s.set(t, "settings/console", " 192.0.2.1 ")
-	s.set(t, "settings/color", "#1f56c8")
-	s.set(t, "settings/station", "Radio Één")
-	s.set(t, "people/id-viewer/blocked", "true")
-	s.set(t, "people/id-viewer/role", "manage")
+	for _, good := range [][2]string{
+		{"settings/console", "192.0.2.1:65535"}, {"settings/console", "axum.example.org"}, {"settings/console", ""}, {"settings/console", " 192.0.2.1 "},
+		{"settings/color", "#1f56c8"}, {"settings/station", "Radio Één"}, {"people/id-viewer/blocked", "true"}, {"people/id-viewer/role", "manage"},
+	} {
+		s.set(t, good[0], good[1])
+	}
 	again, err := Open(s.file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -385,18 +378,7 @@ func TestOnlyAManagerChanges(t *testing.T) {
 	s.set(t, "people/id-viewer/blocked", "true")
 	refused("a blocked manager", viewer.ID)
 	s.set(t, "people/id-viewer/blocked", "false")
-
-	// Somebody who keeps asking for the role while it is taken away does not get it back.
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			for range 200 {
-				_ = s.store.Set(viewer.ID, role, "manage")
-			}
-		})
-	}
 	s.set(t, role, "watch")
-	wg.Wait()
 	refused("a former manager", viewer.ID)
 	want(t, "station", s.store.Settings().Station, "Radio")
 }

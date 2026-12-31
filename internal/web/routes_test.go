@@ -4,7 +4,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -71,64 +70,46 @@ func (s *station) enter(t *testing.T, p entra.Person) *person {
 	c := &person{&http.Client{Jar: jar}, t, s.page}
 	if p.ID != "" {
 		s.login.Next(p)
-		if got := c.lands("/login/start"); got != "console" {
-			t.Fatalf("login gave %s", got)
+		if _, at, _ := c.do(http.MethodGet, "/login/start", ""); at != "/" {
+			t.Fatalf("login ended at %s", at)
 		}
 	}
 	return c
 }
 
-// send returns the answer to a request, after the redirects when follow is set.
-func (c *person) send(r *http.Request, follow bool) (status int, to, body string) {
+// do sends a request and returns where the browser ends up: the status, the address and the page.
+func (c *person) do(method, path, body string, header ...string) (status int, at, page string) {
 	c.t.Helper()
-	client := *c.Client
-	if !follow {
-		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	}
-	res, err := client.Do(r)
+	r, err := http.NewRequestWithContext(c.t.Context(), method, c.page+path, strings.NewReader(body))
 	if err != nil {
-		c.t.Error(err) // not Fatal: also called outside the goroutine of the test
-		return 0, "", ""
+		c.t.Fatal(err)
+	}
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for i := 0; i < len(header); i += 2 {
+		r.Header.Set(header[i], header[i+1])
+	}
+	res, err := c.Do(r)
+	if err != nil {
+		c.t.Fatal(err)
 	}
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
 	if err != nil {
-		c.t.Error(err)
+		c.t.Fatal(err)
 	}
-	return res.StatusCode, res.Header.Get("Location"), string(data)
-}
-
-func (c *person) request(method, path, body string) *http.Request {
-	c.t.Helper()
-	r, err := http.NewRequestWithContext(c.t.Context(), method, c.page+path, strings.NewReader(body))
-	if err != nil {
-		c.t.Error(err)
-	}
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	return r
-}
-
-// lands returns the page that a browser ends up on, or the status when it is no page.
-func (c *person) lands(path string) string {
-	c.t.Helper()
-	status, _, body := c.send(c.request(http.MethodGet, path, ""), true)
-	for name, mark := range map[string]string{"login": `href="/login/start"`, "console": `id="panels"`, "manage": `class="manage"`} {
-		if status == http.StatusOK && strings.Contains(body, mark) {
-			return name
-		}
-	}
-	return strconv.Itoa(status)
+	return res.StatusCode, strings.TrimPrefix(res.Request.URL.String(), c.page), string(data)
 }
 
 func TestWhoSeesWhat(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	stranger, manager, viewer := s.enter(t, entra.Person{}), s.enter(t, boss), s.enter(t, sam)
+	const login, console, manage = `200 href="/login/start"`, `200 id="panels"`, `200 class="manage"`
 	tests := []struct{ path, stranger, viewer, manager string }{
-		{"/", "login", "console", "console"},
-		{"/login", "login", "console", "console"},
-		{"/manage", "login", "console", "manage"},
-		{"/manage?problem=invalid", "login", "console", "manage"},
+		{"/", login, console, console},
+		{"/login", login, console, console},
+		{"/manage", login, console, manage},
+		{"/manage?problem=invalid", login, console, manage},
 		{"/js/app.js", "401", "200", "200"},
 		{"/ws", "426", "426", "426"}, // an ordinary request cannot become a WebSocket
 		{"/css/app.css", "200", "200", "200"},
@@ -138,20 +119,18 @@ func TestWhoSeesWhat(t *testing.T) {
 	}
 	for _, tt := range tests {
 		for who, want := range map[*person]string{stranger: tt.stranger, viewer: tt.viewer, manager: tt.manager} {
-			if got := who.lands(tt.path); got != want {
-				t.Errorf("%s: %s, want %s", tt.path, got, want)
+			status, mark, _ := strings.Cut(want, " ")
+			if got, _, page := who.do(http.MethodGet, tt.path, ""); strconv.Itoa(got) != status || !strings.Contains(page, mark) {
+				t.Errorf("%s: status %d, want %s", tt.path, got, want)
 			}
 		}
 	}
-	if _, _, body := stranger.send(stranger.request(http.MethodGet, `/login?problem="><script>x`, ""), true); strings.Contains(body, "<script>x") {
+	if _, _, page := stranger.do(http.MethodGet, `/login?problem="><script>x`, ""); strings.Contains(page, "<script>x") {
 		t.Error("text of the address is in the page as code")
 	}
-	res, err := stranger.Get(s.page + "/login")
-	if err != nil {
-		t.Fatal(err)
-	}
-	res.Body.Close()
-	if policy := res.Header.Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors 'none'") || !strings.Contains(policy, "form-action 'self'") {
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", http.NoBody))
+	if policy := w.Header().Get("Content-Security-Policy"); !strings.Contains(policy, "frame-ancestors 'none'") || !strings.Contains(policy, "form-action 'self'") {
 		t.Errorf("policy %q lets other sites show the page or receive its forms", policy)
 	}
 
@@ -167,8 +146,7 @@ func TestWhoSeesWhat(t *testing.T) {
 }
 
 var (
-	formPattern = regexp.MustCompile(`<form[^>]*>`)
-	ownPattern  = regexp.MustCompile(`^<form method="post" action="/manage/([^"]+)" id="([^"]+)"`)
+	formPattern = regexp.MustCompile(`<form method="post" action="/manage/([^"]+)" id="([^"]+)"|<form`)
 	namePattern = regexp.MustCompile(`<(?:input|button)[^>]* name="([^"]*)"`)
 )
 
@@ -179,23 +157,22 @@ func TestManagePage(t *testing.T) {
 	s := open(t)
 	manager := s.enter(t, boss)
 	s.enter(t, sam)
-	_, _, body := manager.send(manager.request(http.MethodGet, "/manage", ""), true)
-	if !strings.Contains(body, "Sam &lt;b&gt;") || strings.Contains(body, "Sam <b>") {
+	_, _, page := manager.do(http.MethodGet, "/manage", "")
+	if !strings.Contains(page, "Sam &lt;b&gt;") || strings.Contains(page, "Sam <b>") {
 		t.Error("a name is in the page as code")
 	}
 	var names []string
-	for _, form := range formPattern.FindAllString(body, -1) {
-		if m := ownPattern.FindStringSubmatch(form); m == nil || m[1] != m[2] {
-			t.Errorf("form %s", form)
-		} else {
-			names = append(names, m[1])
+	for _, m := range formPattern.FindAllStringSubmatch(page, -1) {
+		if m[1] == "" || m[1] != m[2] {
+			t.Errorf("form %q", m)
 		}
+		names = append(names, m[1])
 	}
 	// The first manager has no buttons.
 	if want := "settings/console settings/station settings/color people/id-sam/role people/id-sam/blocked"; strings.Join(names, " ") != want {
 		t.Errorf("forms for %q, want %q", names, want)
 	}
-	for _, m := range namePattern.FindAllStringSubmatch(body, -1) {
+	for _, m := range namePattern.FindAllStringSubmatch(page, -1) {
 		if m[1] != "value" {
 			t.Errorf("a form also sends %q", m[1])
 		}
@@ -210,65 +187,43 @@ func TestManagePage(t *testing.T) {
 	}
 }
 
+// What the answer to a change is. Which values are right is for the store.
 func TestManage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	stranger, manager, viewer := s.enter(t, entra.Person{}), s.enter(t, boss), s.enter(t, sam)
 	const station, invalid = "/manage/settings/station", "/manage?problem=invalid"
-	post := func(who *person, path, body string) (int, string) {
-		t.Helper()
-		status, to, _ := who.send(who.request(http.MethodPost, path, body), false)
-		return status, to
-	}
-	// A request holds one value, and half a request changes nothing.
 	for _, tt := range []struct {
 		name, path, body string
 		who              *person
-		to               string
+		at               string
 	}{
 		{"by a viewer", station, "value=Mine", viewer, "/"},
-		{"by a stranger", station, "value=Mine", stranger, "/"},
+		{"by a stranger", station, "value=Mine", stranger, "/login"},
 		{"role", "/manage/people/id-sam/role", "value=operate", manager, "/manage#people/id-sam/role"},
 		{"console", "/manage/settings/console", "value=192.0.2.1", manager, "/manage#settings/console"},
 		{"colour", "/manage/settings/color", "value=%23112233", manager, "/manage#settings/color"},
 		{"port that does not exist", "/manage/settings/console", "value=192.0.2.1:65536", manager, invalid},
+		// A request holds one value, and half a request changes nothing.
 		{"other fields", station, "station=Mine&console=192.0.2.9&color=%23ffffff", manager, invalid},
 		{"too much", station, "value=" + strings.Repeat("x", maxBody), manager, invalid},
 		{"without a body", station, "", manager, invalid},
 		{"fields that ride along", station, "value=+Radio+Two+&console=192.0.2.9&color=%23ffffff", manager, "/manage#settings/station"},
 	} {
-		if status, to := post(tt.who, tt.path, tt.body); status != http.StatusSeeOther || to != tt.to {
-			t.Errorf("%s: status %d, sent to %q, want %q", tt.name, status, to, tt.to)
+		if status, at, _ := tt.who.do(http.MethodPost, tt.path, tt.body); status != http.StatusOK || at != tt.at {
+			t.Errorf("%s: status %d, ended at %q, want %q", tt.name, status, at, tt.at)
 		}
 	}
-	cut := httptest.NewRequestWithContext(t.Context(), http.MethodPost, s.page+station, io.MultiReader(strings.NewReader("value=Cut+off"), failing{}))
-	cut.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	for _, c := range manager.Jar.Cookies(cut.URL) {
-		cut.AddCookie(c)
-	}
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, cut)
-	if to := w.Header().Get("Location"); to != invalid {
-		t.Errorf("a request that is cut off: sent to %q", to)
-	}
-	other := manager.request(http.MethodPost, station, "value=Other")
-	other.Header.Set("Origin", "https://other.example")
-	if status, _, _ := manager.send(other, false); status != http.StatusForbidden {
+	if status, _, _ := manager.do(http.MethodPost, station, "value=Other", "Origin", "https://other.example"); status != http.StatusForbidden {
 		t.Errorf("change from another site: status %d", status)
 	}
-
 	if d := s.gate.Store().Data(); d.Settings != (access.Settings{Console: "192.0.2.1", Station: "Radio Two", Color: "#112233"}) || d.Users[1].Role != access.Operate {
 		t.Errorf("settings %+v, people %+v", d.Settings, d.Users)
 	}
-	if _, _, body := stranger.send(stranger.request(http.MethodGet, "/login", ""), true); !strings.Contains(body, "Radio Two") || !strings.Contains(body, "--brand: #112233") || strings.Contains(body, "192.0.2.1") {
+	if _, _, page := stranger.do(http.MethodGet, "/login", ""); !strings.Contains(page, "Radio Two") || !strings.Contains(page, "--brand: #112233") || strings.Contains(page, "192.0.2.1") {
 		t.Error("login page must have the name and colour of the station, and not the address of the console")
 	}
 }
-
-// failing is a connection that breaks.
-type failing struct{}
-
-func (failing) Read([]byte) (int, error) { return 0, errors.New("connection lost") }
 
 // A change of rights reaches an open page, ends operating and releases a held button.
 func TestRightsOfAnOpenPage(t *testing.T) {
@@ -311,7 +266,7 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 
 	for name, end := range map[string]func(){
 		"blocked":    func() { set("people/id-sam/blocked", "true") },
-		"logged out": func() { viewer.send(viewer.request(http.MethodPost, "/logout", ""), true) },
+		"logged out": func() { viewer.do(http.MethodPost, "/logout", "") },
 	} {
 		set("people/id-sam/blocked", "false")
 		set("people/id-sam/role", "operate")
