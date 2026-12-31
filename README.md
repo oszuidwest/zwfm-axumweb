@@ -76,7 +76,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - Between the proxy and the program the connection is not encrypted. Run them on the same computer.
 - The data file holds names and account names. On Linux and macOS only the user that runs the program can read it.
 - If the computer crashes or loses power while a button is held, that button stays on. Press it once, on the desk or on the page, to switch it off.
-- If the network fails at the very moment you release a button, it can stay on. The page shows that once the console is back; press it once.
+- If the network fails at the very moment you release a button, it can stay on. The page shows that once the console is back; press it once. The same goes for a button that was held when the console dropped out, if a manager changes the address before the console is back.
 - If the engine of the console restarts within 4 seconds while a button is held, releasing that button can switch a module on.
 - The console does not know who moves a fader. The browser and the desk can work against each other; the last movement wins.
 - It knows fader and monitor panels with firmware 1 or 2. Other versions are left out.

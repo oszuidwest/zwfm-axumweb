@@ -155,7 +155,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
 | `GET /`, `/ws`, `/api/me` | everybody who is logged in | the page, the console, your own name and role |
 | `GET /api/manage` | managers | settings, people and login history |
-| `PUT /api/manage/settings` | managers | `{"console":"192.0.2.10","station":"Radio Example","color":"#1f56c8"}` |
-| `PUT /api/manage/users/{id}` | managers | `{"role":"watch","blocked":false}`; the roles are `watch`, `operate` and `manage` |
+| `PATCH /api/manage/settings` | managers | `{"console":"192.0.2.10","station":"Radio Example","color":"#1f56c8"}` |
+| `PATCH /api/manage/users/{id}` | managers | `{"role":"watch","blocked":false}`; the roles are `watch`, `operate` and `manage` |
 
-Every address answers only under the host name of `AXUMWEB_URL`, and changes from the page of another site are refused.
+What a change leaves out stays as it is. Every address answers only under the host name of `AXUMWEB_URL`, and changes from the page of another site are refused.

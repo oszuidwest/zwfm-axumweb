@@ -11,7 +11,7 @@
 
   let held;                                    // the last answer
   async function ask(path = "", change) {
-    const answer = await fetch("/api/manage" + path, change && { method: "PUT", body: JSON.stringify(change) }).catch(() => null);
+    const answer = await fetch("/api/manage" + path, change && { method: "PATCH", body: JSON.stringify(change) }).catch(() => null);
     if (answer?.status === 401) return location.replace("/login");
     if (answer?.ok) held = await answer.json();
     if (held) show(held);                      // also after a refusal: what holds
@@ -47,15 +47,19 @@
     blocked.setAttribute("aria-label", t("blocked") + " " + user.name);
     role.disabled = blocked.disabled = user.fixed;
     if (user.fixed) el("small", role.parentNode, t("fixed"));
-    role.onchange = blocked.onchange = () => ask("/users/" + encodeURIComponent(user.id), { role: role.value, blocked: blocked.checked });
+    const change = what => ask("/users/" + encodeURIComponent(user.id), what);
+    role.onchange = () => change({ role: role.value });
+    blocked.onchange = () => change({ blocked: blocked.checked });
     el("td", row, when(user.last_login));
     return row;
   }
 
+  /* Only what was changed here: another manager may have changed the rest. */
   $("settings").onsubmit = event => {
     event.preventDefault();
-    const color = $("color").value;
-    ask("/settings", { console: $("console").value, station: $("station").value, color: color === NO_COLOR ? "" : color });
+    if (!held) return ask();
+    const color = $("color").value, now = { console: $("console").value, station: $("station").value, color: color === NO_COLOR ? "" : color };
+    ask("/settings", Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== held.settings[key])));
   };
   ask();
 }

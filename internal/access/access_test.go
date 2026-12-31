@@ -118,17 +118,17 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	c, page := s.enter(t, viewer)
 	want(t, "somebody new", page, "Viewer watch")
 
-	if err := s.store.SetUser(viewer.ID, Operate, false); err != nil {
+	if err := s.store.SetUser(viewer.ID, Operate, nil); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "new role, same session", get(t, c, s.url), "Viewer operate")
-	if err := s.store.SetUser(boss.ID, Watch, true); !errors.Is(err, ErrFixed) {
+	if err := s.store.SetUser(boss.ID, Watch, nil); !errors.Is(err, ErrFixed) {
 		t.Errorf("first manager was changed: %v", err)
 	}
-	if err := s.store.SetUser(viewer.ID, "owner", false); !errors.Is(err, ErrInvalid) {
+	if err := s.store.SetUser(viewer.ID, "owner", nil); !errors.Is(err, ErrInvalid) {
 		t.Errorf("unknown role: %v", err)
 	}
-	if err := s.store.SetUser(viewer.ID, Operate, true); err != nil {
+	if err := s.store.SetUser(viewer.ID, "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "blocked, same session", get(t, c, s.url), "")
@@ -158,7 +158,7 @@ func TestFirstManagerChanges(t *testing.T) {
 	s := open(t)
 	s.enter(t, boss)
 	s.enter(t, viewer)
-	if err := s.store.SetUser(viewer.ID, Watch, true); err != nil {
+	if err := s.store.SetUser(viewer.ID, "", new(true)); err != nil {
 		t.Fatal(err)
 	}
 	other, err := Open(s.file, viewer.ID)
@@ -170,7 +170,7 @@ func TestFirstManagerChanges(t *testing.T) {
 			t.Errorf("%s is %+v, want the role %s", id, u, want)
 		}
 	}
-	if err := other.SetUser(boss.ID, Operate, false); err != nil {
+	if err := other.SetUser(boss.ID, Operate, nil); err != nil {
 		t.Errorf("former first manager cannot be changed: %v", err)
 	}
 
@@ -195,6 +195,13 @@ func TestLogoutAndExpiry(t *testing.T) {
 	want(t, "after logging out", get(t, c, s.url), "")
 	if n := len(s.sessions); n != 0 {
 		t.Errorf("%d sessions left", n)
+	}
+	s.login.Next(boss)
+	get(t, c, s.url+"/login/start")
+	s.login.Next(viewer)
+	want(t, "somebody else in the same browser", get(t, c, s.url+"/login/start"), "Viewer watch")
+	if n := len(s.sessions); n != 1 {
+		t.Errorf("%d sessions after two people in one browser", n)
 	}
 
 	c, _ = s.enter(t, viewer)
@@ -283,7 +290,7 @@ func TestCookiesOnHTTPS(t *testing.T) {
 	if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != "https://axum.example.org/login/callback" {
 		t.Errorf("sent to %v, %v", to, err)
 	}
-	g.begin(second, "id")
+	g.begin(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/callback", http.NoBody), "id")
 	cookies := slices.Concat(w.Result().Cookies(), second.Result().Cookies())
 	if len(cookies) != 2 {
 		t.Fatalf("%d cookies", len(cookies))

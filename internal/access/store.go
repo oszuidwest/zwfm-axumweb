@@ -5,6 +5,7 @@
 package access
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -185,9 +186,10 @@ func (s *Store) SetSettings(n Settings) error {
 	})
 }
 
-// SetUser changes the role of a user, or blocks them.
-func (s *Store) SetUser(id string, role Role, blocked bool) error {
-	if role != Watch && role != Operate && role != Manage {
+// SetUser changes the role of a user, or whether they are blocked. An empty role and a
+// nil blocked stay as they are, because another manager may just have changed that.
+func (s *Store) SetUser(id string, role Role, blocked *bool) error {
+	if role != "" && role != Watch && role != Operate && role != Manage {
 		return ErrInvalid
 	}
 	return s.change(func(d *Data) error {
@@ -198,7 +200,11 @@ func (s *Store) SetUser(id string, role Role, blocked bool) error {
 		if id == s.admin {
 			return ErrFixed
 		}
-		d.Users[i].Role, d.Users[i].Blocked = role, blocked
+		u := &d.Users[i]
+		u.Role = cmp.Or(role, u.Role)
+		if blocked != nil {
+			u.Blocked = *blocked
+		}
 		return nil
 	})
 }

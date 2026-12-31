@@ -60,8 +60,8 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("GET /api/manage", s.allow(access.Manage, func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, s.gate.Store().Data())
 	}))
-	mux.HandleFunc("PUT /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
-		var n access.Settings
+	mux.HandleFunc("PATCH /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
+		n := s.gate.Store().Settings() // what is not sent stays
 		if !read(w, r, &n) {
 			return
 		}
@@ -70,10 +70,10 @@ func (s *Server) routes() *http.ServeMux {
 		}
 		s.answer(w, s.gate.Store().SetSettings(n))
 	}))
-	mux.HandleFunc("PUT /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("PATCH /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct {
 			Role    access.Role `json:"role"`
-			Blocked bool        `json:"blocked"`
+			Blocked *bool       `json:"blocked"`
 		}
 		if !read(w, r, &n) {
 			return

@@ -448,10 +448,10 @@ const parts = {
     let refuse = 0;
     const attach = p => p.route("**/api/manage**", route => {
       const r = route.request();
-      if (r.method() === "PUT") {
+      if (r.method() === "PATCH") {
         sent.push([new URL(r.url()).pathname, r.postDataJSON()]);
         if (refuse) return route.fulfill({ status: refuse });
-        if (r.url().endsWith("/settings")) data.settings = r.postDataJSON(); else Object.assign(data.users[1], r.postDataJSON());
+        if (r.url().endsWith("/settings")) Object.assign(data.settings, r.postDataJSON()); else Object.assign(data.users[1], r.postDataJSON());
       }
       return route.fulfill({ json: data });
     });
@@ -460,9 +460,11 @@ const parts = {
     check("shows settings, people and logins, names as plain text", await p.inputValue("#console") === "192.0.2.1" && await p.locator("#users tr").count() === 2 && /Boss <b>/.test(await p.innerText("#logins")));
     check("the first manager is fixed", await p.locator("#users select").first().isDisabled() && await p.locator("#users input").first().isDisabled());
     await role.selectOption("operate"); await p.waitForTimeout(100);
-    check("another role is saved at once", same(sent.pop(), ["/api/manage/users/b%2Fc", { role: "operate", blocked: false }]) && await p.innerText("#message") === "Saved.", await p.innerText("#message"));
+    check("another role is saved at once", same(sent.pop(), ["/api/manage/users/b%2Fc", { role: "operate" }]) && await p.innerText("#message") === "Saved.", await p.innerText("#message"));
     await p.fill("#station", "Radio Two"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("settings are saved; no colour chosen stays no colour", same(sent.pop(), ["/api/manage/settings", { console: "192.0.2.1", station: "Radio Two", color: "" }]));
+    check("only the changed setting is sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Two" }]), sent);
+    await p.locator("#users input").nth(1).check(); await p.waitForTimeout(100);
+    check("blocking leaves the role alone", same(sent.pop(), ["/api/manage/users/b%2Fc", { blocked: true }]), sent);
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
     check("refused: says so and shows what holds", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "192.0.2.1", [await p.innerText("#message"), await p.inputValue("#console")]);

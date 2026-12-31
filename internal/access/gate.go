@@ -79,7 +79,7 @@ func NewDemo(console string) *Gate {
 	_ = s.login("1", "Alex Example", "alex@example.org", now.Add(-50*time.Hour))
 	_ = s.login("2", "Sam Example", "sam@example.org", now.Add(-3*time.Hour))
 	_ = s.login("3", "Robin Example", "robin@example.org", now.Add(-20*time.Minute))
-	_ = s.SetUser("2", Operate, false)
+	_ = s.SetUser("2", Operate, nil)
 	return &Gate{demo: true, store: s}
 }
 
@@ -153,10 +153,11 @@ func (g *Gate) Check(token string) (User, bool) {
 	return g.store.user(id)
 }
 
-func (g *Gate) begin(w http.ResponseWriter, user string) {
+func (g *Gate) begin(w http.ResponseWriter, r *http.Request, user string) {
 	now, token := time.Now(), rand.Text()
 	g.mu.Lock()
 	maps.DeleteFunc(g.sessions, func(_ string, s *session) bool { return s.over(now) })
+	delete(g.sessions, g.Token(r)) // of whoever was logged in here before
 	g.sessions[token] = &session{user: user, begun: now, used: now}
 	g.mu.Unlock()
 	g.setCookie(w, "session", token, sessionMax)
@@ -234,7 +235,7 @@ func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
 		return "failed"
 	}
 	g.log.Info("logged in", "user", who.Account)
-	g.begin(w, who.ID)
+	g.begin(w, r, who.ID)
 	return ""
 }
 

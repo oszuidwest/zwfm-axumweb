@@ -140,7 +140,7 @@ func TestManage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	manager, viewer := s.enter(t, boss), s.enter(t, sam)
-	const operate = `{"role":"operate","blocked":false}`
+	const operate = `{"role":"operate"}`
 	tests := []struct {
 		name, path, body string
 		who              *person
@@ -153,20 +153,26 @@ func TestManage(t *testing.T) {
 		{"unknown user", "/api/manage/users/other", operate, manager, 404},
 		{"first manager", "/api/manage/users/id-boss", operate, manager, 409},
 		{"settings", "/api/manage/settings", `{"console":"192.0.2.1","station":"Radio","color":"#112233"}`, manager, 200},
+		{"only the name", "/api/manage/settings", `{"station":"Radio Two"}`, manager, 200},
+		{"block", "/api/manage/users/id-sam", `{"blocked":true}`, manager, 200},
+		{"role of somebody blocked", "/api/manage/users/id-sam", `{"role":"manage"}`, manager, 200},
 		{"wrong address", "/api/manage/settings", `{"console":"192.0.2.1 or so"}`, manager, 400},
 		{"unknown setting", "/api/manage/settings", `{"users":[]}`, manager, 400},
 		{"too much", "/api/manage/settings", `{"station":"` + strings.Repeat("x", maxBody) + `"}`, manager, 400},
 	}
 	for _, tt := range tests {
-		if status, body := tt.who.do("PUT", tt.path, tt.body); status != tt.want {
+		if status, body := tt.who.do("PATCH", tt.path, tt.body); status != tt.want {
 			t.Errorf("%s: status %d (%s), want %d", tt.name, status, strings.TrimSpace(body), tt.want)
 		}
 	}
-	if status, _ := manager.do("PUT", "/api/manage/settings", `{}`, "Origin", "https://other.example"); status != 403 {
+	if status, _ := manager.do("PATCH", "/api/manage/settings", `{}`, "Origin", "https://other.example"); status != 403 {
 		t.Errorf("change from another site: status %d", status)
 	}
-	if got := s.gate.Store().Settings(); got != (access.Settings{Console: "192.0.2.1", Station: "Radio", Color: "#112233"}) {
+	if got := s.gate.Store().Settings(); got != (access.Settings{Console: "192.0.2.1", Station: "Radio Two", Color: "#112233"}) {
 		t.Errorf("settings %+v", got)
+	}
+	if u := s.gate.Store().Data().Users[1]; u.Role != access.Manage || !u.Blocked {
+		t.Errorf("another role lifted the block: %+v", u)
 	}
 	if _, body := s.enter(t, entra.Person{}).do("GET", "/login", ""); !strings.Contains(body, "Radio") || !strings.Contains(body, "#112233") || strings.Contains(body, "192.0.2.1") {
 		t.Error("login page must have the name and colour of the station, and not the address of the console")
@@ -184,7 +190,7 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 	b.mustAnswer("no-right", false)
 	set := func(role access.Role, blocked bool) {
 		t.Helper()
-		if err := s.gate.Store().SetUser(sam.ID, role, blocked); err != nil {
+		if err := s.gate.Store().SetUser(sam.ID, role, &blocked); err != nil {
 			t.Fatal(err)
 		}
 	}
