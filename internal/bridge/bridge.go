@@ -47,6 +47,10 @@ type limits struct {
 	// address. While the engine is loading a panel it can repeat an old value, and it
 	// ignores what we send.
 	load time.Duration
+	// repeat: a release that the engine has not confirmed is sent again after this
+	// long. A second one shortly after the first does nothing, but after 750 ms it
+	// counts as the end of a long press (engine.c:2035-2050).
+	repeat time.Duration
 	// release: how long a button that was pressed when the connection was lost
 	// waits for its value, once all panels have an address. Loading follows at once,
 	// but not for a panel that has lost its functions.
@@ -105,6 +109,9 @@ type node struct {
 	faders  map[uint16]int  // newest position that still has to be sent
 	pressed map[uint16]bool // buttons pressed on this connection
 	held    map[uint16]bool // buttons that were pressed when the connection was lost
+	// released has the releases that the engine has not confirmed, with the time of the
+	// last one.
+	released map[uint16]time.Time
 }
 
 func (n *node) addressed() bool {
@@ -181,7 +188,7 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 	b := &Bridge{
 		address: config.Address, localPort: config.LocalPort, log: logger, wake: make(chan struct{}, 1),
 		retryFirst:  time.Second,
-		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
+		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, repeat: 250 * time.Millisecond, release: 10 * time.Second, program: 110 * time.Second},
 		parent:      newParent(),
 		subscribers: map[*subscriber]bool{},
 	}
@@ -221,6 +228,7 @@ func newNode(number int, p PanelConfig, kind panel.Kind) *node {
 		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top},
 		kind:   kind,
 		values: map[uint16]any{}, faders: map[uint16]int{}, pressed: map[uint16]bool{}, held: map[uint16]bool{},
+		released: map[uint16]time.Time{},
 		Identity: mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique},
 		Parent:   parentIdentity, Description: kind.Description, Name: cmp.Or(p.Name, p.Title),
 		Firmware: p.Firmware, Objects: kind.Objects,
@@ -353,6 +361,13 @@ func (b *Bridge) handle(m mambanet.Message, now time.Time) {
 		b.log.Info("in contact with the console", "address", b.address)
 	}
 	b.contact, b.failed, b.heard = true, false, now
+	if m.Ack {
+		for _, n := range b.nodes {
+			if address, _, ok := n.Address(); ok && m.To == address {
+				delete(n.released, uint16(m.ID))
+			}
+		}
+	}
 	if m.Type == mambanet.TypeAddress {
 		a, err := mambanet.ParseAddress(m.Data)
 		if err == nil && a.Action == mambanet.AddressInfo {
@@ -418,7 +433,8 @@ func (b *Bridge) tick(now time.Time) error {
 		}
 	}
 	for _, n := range b.nodes {
-		b.releaseHeld(n, b.heard.Sub(b.missing)) // not in a new silence
+		b.releaseHeld(n, b.heard.Sub(b.missing), now) // not in a new silence
+		b.releaseAgain(n, now)
 		for _, number := range slices.Sorted(maps.Keys(n.faders)) {
 			b.send(n, number, n.faders[number])
 		}
@@ -477,7 +493,11 @@ func (b *Bridge) refresh() {
 			clear(n.values)
 			clear(n.faders)
 			maps.Copy(n.held, n.pressed)
+			for number := range n.released {
+				n.held[number] = true
+			}
 			clear(n.pressed)
+			clear(n.released)
 		}
 		loaded = loaded || n.ready
 	}
@@ -576,14 +596,39 @@ func decode(v mambanet.Value) (any, error) {
 // somebody presses that button on the console at the same moment.
 func (b *Bridge) release(n *node) {
 	for _, number := range slices.Sorted(maps.Keys(n.pressed)) {
-		b.send(n, number, 0)
+		b.letGo(n, number, time.Now())
 	}
 	clear(n.pressed)
 }
 
+// letGo sends the release of one button. Its id makes the engine confirm it
+// (mbn-lib, object.c:430-435).
+func (b *Bridge) letGo(n *node, number uint16, now time.Time) {
+	m, err := n.operation(number, 0)
+	if err != nil {
+		b.log.Error("button not released", "panel", n.panel.N, "object", number, "error", err)
+		return
+	}
+	m.ID = uint32(number)
+	n.released[number] = now
+	b.queue(m)
+}
+
+// releaseAgain repeats the releases that got lost. Not for a button that is off: there
+// it could only do harm, see release.
+func (b *Bridge) releaseAgain(n *node, now time.Time) {
+	for _, number := range slices.Sorted(maps.Keys(n.released)) {
+		if n.values[number] == 0.0 {
+			delete(n.released, number)
+		} else if now.Sub(n.released[number]) >= b.limits.repeat {
+			b.letGo(n, number, now)
+		}
+	}
+}
+
 // releaseHeld releases the buttons that were held when the connection was lost and are
 // still on. addressed is how long after the last address we heard from the console.
-func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
+func (b *Bridge) releaseHeld(n *node, addressed time.Duration, now time.Time) {
 	if addressed > b.limits.release {
 		clear(n.held)
 	}
@@ -591,7 +636,7 @@ func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
 		if n.values[number] != nil && addressed > b.limits.load {
 			delete(n.held, number)
 			b.log.Info("releasing a button that was held when the connection was lost", "panel", n.panel.N, "object", number)
-			b.send(n, number, 0)
+			b.letGo(n, number, now)
 		}
 	}
 }
@@ -647,22 +692,26 @@ func (b *Bridge) Sensor(panel int, object uint16, value float64) error {
 		if n.pressed[object] == (number == 1) {
 			return nil
 		}
-		delete(n.held, object) // from here on this press counts
-		if number == 1 {
-			n.pressed[object] = true
-		} else {
+		// From here on this press counts.
+		delete(n.held, object)
+		delete(n.released, object)
+		if number == 0 {
 			delete(n.pressed, object)
+			b.letGo(n, object, time.Now())
+			return nil
 		}
+		n.pressed[object] = true
 	}
 	b.queue(m)
 	return nil
 }
 
-// Pending tells whether a button that was held when a connection was lost still waits
-// for its value, see limits.release. Stopping the bridge now would leave that button
-// pressed on the console.
+// Pending tells whether a button can still be on because of us: it was held when a
+// connection was lost and waits for its value, see limits.release, or the engine has not
+// confirmed its release. Stopping the bridge now would leave that button pressed on the
+// console.
 func (b *Bridge) Pending() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return slices.ContainsFunc(b.nodes, func(n *node) bool { return len(n.held) > 0 })
+	return slices.ContainsFunc(b.nodes, func(n *node) bool { return len(n.held)+len(n.released) > 0 })
 }

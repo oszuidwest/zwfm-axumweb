@@ -197,6 +197,11 @@ func (c *console) handle(m mambanet.Message) {
 			c.send(all...)
 		case o.Action == mambanet.SensorChanged:
 			op := operation{id.Product, o.Number, int(value), time.Now()}
+			if m.ID != 0 {
+				answer := c.object(n, o.Number, mambanet.SensorResponse, o.Value)
+				answer.ID, answer.Ack = m.ID, true
+				c.send(answer)
+			}
 			if n.loaded {
 				c.operations = append(c.operations, op)
 			} else {
@@ -354,7 +359,7 @@ func connect(t *testing.T, c *console, change func(*Bridge)) *session {
 		t.Fatal(err)
 	}
 	b.retryFirst = 20 * time.Millisecond
-	b.limits = limits{quiet: time.Hour, engine: 500 * time.Millisecond, others: 5 * time.Second, program: 300 * time.Millisecond}
+	b.limits = limits{quiet: time.Hour, engine: 500 * time.Millisecond, others: 5 * time.Second, repeat: 250 * time.Millisecond, program: 300 * time.Millisecond}
 	if change != nil {
 		change(b)
 	}

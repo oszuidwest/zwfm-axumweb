@@ -394,9 +394,7 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 			operate(t, s, 1, 1040, 0)
 			operate(t, s, 1, button, 1)
 			eventually(t, "the console gets the buttons", func() bool { ops, _ := c.received(); return len(ops) == 3 })
-			if s.Pending() {
-				t.Error("pending while the connection is there")
-			}
+			eventually(t, "nothing is pending", func() bool { return !s.Pending() })
 			c.drop()
 			eventually(t, "the bridge notices", func() bool { return !s.viewer.now().Rack })
 			if !s.Pending() {
@@ -493,6 +491,74 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		if releases != step.want {
 			t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
 		}
+		if releases > 0 {
+			b.handle(mambanet.Message{To: 8, From: engineAddress, ID: button, Ack: true, Type: mambanet.TypeObject, Data: release.Data}, now)
+		}
+	}
+}
+
+// A release is sent again until the engine confirms it or the button is off.
+func TestReleaseAgain(t *testing.T) {
+	t.Parallel()
+	const button = 1044
+	c := &console{t: t}
+	answer := func(address uint32) mambanet.Message {
+		m := c.object(&fakeNode{address: address}, button, mambanet.SensorResponse, mambanet.StateValue(0, 1))
+		m.ID, m.Ack = button, true
+		return m
+	}
+	lamp := func(v uint32) mambanet.Message {
+		return c.object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(v, 1))
+	}
+	for _, tt := range []struct {
+		name    string
+		message mambanet.Message // from the console, after the first release
+		want    int              // releases after that
+	}{
+		{"confirmed", answer(8), 0},
+		{"another panel confirmed", answer(9), 2},
+		{"off", lamp(0), 0},
+		{"still on", lamp(1), 2},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			b := unconnected(t)
+			now := time.Now()
+			b.connected = true
+			for i, n := range b.nodes {
+				b.handle(assignment(n.Identity, uint32(8+i)), now)
+			}
+			b.handle(lamp(1), now)
+			sent := func() int {
+				t.Helper()
+				count := 0
+				for _, m := range b.outgoing() {
+					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button {
+						count++
+					}
+				}
+				return count
+			}
+			operate(t, &session{Bridge: b}, 1, button, 1)
+			sent()
+			operate(t, &session{Bridge: b}, 1, button, 0)
+			if n := sent(); n != 1 {
+				t.Fatalf("%d releases, want 1", n)
+			}
+			now = time.Now()
+			b.handle(tt.message, now)
+			for _, after := range []time.Duration{0, 260, 300, 550} {
+				if err := b.tick(now.Add(after * time.Millisecond)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if n := sent(); n != tt.want {
+				t.Errorf("%d more releases, want %d", n, tt.want)
+			}
+			if b.Pending() != (tt.want > 0) {
+				t.Errorf("pending is %v", b.Pending())
+			}
+		})
 	}
 }
 
