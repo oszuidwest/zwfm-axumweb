@@ -464,7 +464,7 @@ const parts = {
     const menu = await p.locator(".me-menu").boundingBox();
     check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
     await p.shot("me-390");
-    mock.first[0] = me({ name: "Robin Jansen", role: "manage", station: "Radio Zuidwest" });
+    mock.first[0] = me({ name: "Robin Jansen", role: "manage", station: "Radio Example" });
     await p.setViewportSize({ width: 600, height: 960 }); await p.reload(); await p.waitForTimeout(500);
     await p.click("#me summary"); await send(status({ busy: true }));
     check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await fits(960));
