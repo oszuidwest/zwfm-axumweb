@@ -146,6 +146,8 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .manage li form { display: flex; gap: 4px; }
 .manage li button { height: 44px; padding: 0 14px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
 .manage li button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
+.manage .version { margin: 0; color: #fff; }
+.manage .version a { margin-left: 8px; color: inherit; }
 .manage ol { max-height: 320px; overflow-y: auto; }
 .manage ol li { display: flex; gap: 16px; padding: 6px 0; font-variant-numeric: tabular-nums; }
 .manage ol time { flex: none; width: 176px; color: var(--ink-2); }

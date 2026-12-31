@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -112,6 +113,7 @@ type Server struct {
 	ctx      context.Context // ends when the server closes
 	cancel   context.CancelFunc
 	handlers sync.WaitGroup
+	latest   atomic.Value // string, the latest release
 
 	// Time limits. Only tests change them.
 	flushEvery time.Duration
@@ -148,6 +150,9 @@ func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Log
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	s.handler = http.NewCrossOriginProtection().Handler(s.routes()) // no changes from another site
+	if released() && !gate.Demo() { // the demo contacts nobody
+		s.handlers.Go(s.followReleases)
+	}
 	return s
 }
 

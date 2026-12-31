@@ -1,0 +1,61 @@
+---
+# `body` job strips the v-prefix for the docker pull line (GHA expressions can't slice).
+name: Release
+
+"on":
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version (edge, vX.Y.Z, or X.Y.Z auto-prefixed)'
+        required: true
+        default: 'edge'
+
+permissions:
+  contents: read
+
+jobs:
+  body:
+    runs-on: ubuntu-latest
+    outputs:
+      text: ${{ steps.compute.outputs.text }}
+    steps:
+      - id: compute
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          VERSION="${INPUT_VERSION:-$REF_NAME}"
+          {
+            echo 'text<<RELEASE_BODY_EOF'
+            echo "**Docker**: \`docker pull ghcr.io/oszuidwest/zwfm-axumweb:${VERSION#v}\`"
+            echo 'RELEASE_BODY_EOF'
+          } >> "$GITHUB_OUTPUT"
+
+  release:
+    needs: body
+    uses: oszuidwest/.github-templates/.github/workflows/go-release.yml@v3
+    with:
+      project-name: axumweb
+      ldflags-target: github.com/oszuidwest/zwfm-axumweb/internal/web
+      build-matrix: '[{"os":"linux","arch":"amd64"},{"os":"linux","arch":"arm64"}]'
+      version: ${{ inputs.version }}
+      release-body: ${{ needs.body.outputs.text }}
+    permissions:
+      contents: write
+
+  docker:
+    needs: release
+    if: needs.release.outputs.is_release == 'true'
+    uses: oszuidwest/.github-templates/.github/workflows/docker-publish.yml@v3
+    with:
+      version: ${{ needs.release.outputs.version }}
+      image-labels: |
+        org.opencontainers.image.title=zwfm-axumweb
+        org.opencontainers.image.description=D&R Axum radio console in the browser
+        org.opencontainers.image.vendor=Streekomroep ZuidWest
+        org.opencontainers.image.licenses=GPL-2.0-only
+    permissions:
+      contents: read
+      packages: write

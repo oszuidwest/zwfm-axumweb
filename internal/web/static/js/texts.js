@@ -116,6 +116,7 @@ Axum.TEXTS = {
     unblock: "Unblock",
     fixed: "First manager",
     logins: "Login history",
+    newVersion: "There is a new version:",
   },
   nl: {
     pageTitle: "Axum mengtafel",
@@ -231,6 +232,7 @@ Axum.TEXTS = {
     unblock: "Deblokkeren",
     fixed: "Eerste beheerder",
     logins: "Wie logde in",
+    newVersion: "Er is een nieuwe versie:",
   },
 };
 

@@ -1,0 +1,8 @@
+.git
+.github
+docs
+local
+Dockerfile
+docker-compose.yml
+.env*
+*.md

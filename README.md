@@ -2,37 +2,42 @@
 
 [![CI](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml/badge.svg)](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml)
 
-Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. People log in with their Microsoft account. It is one program without installation, for Windows, Linux and macOS.
+Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. People log in with their Microsoft account. It runs in Docker on a Linux computer.
 
 It reads from the console which panels there are and what the buttons are called. It only reads from the console's database.
 
 ## Try it without a console
 
 ```sh
-axumweb -demo
+docker run --rm -p 127.0.0.1:8094:8094 -e AXUMWEB_LISTEN=:8094 ghcr.io/oszuidwest/zwfm-axumweb -demo
 ```
 
 Open http://127.0.0.1:8094. This is a simulated console inside the program; nothing leaves your computer. It has no login, and you see the page as a manager does.
 
 ## Use it with your console
 
-You need an address with https for the page, such as `https://axum.example.org`, and an organization in Microsoft Entra ID.
+You need a Linux computer with Docker that can reach the console, an organization in Microsoft Entra ID, and an address with https for the page, such as `https://axum.example.org`. The steps below use a Cloudflare tunnel for that address.
 
 1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret. People can log in at the addresses that have a redirect URI there, and nowhere else.
-2. Set the variables below and start the program on a computer that can reach the console.
-3. Let your reverse proxy or tunnel send the https address to `http://127.0.0.1:8094`. It must pass the host name on unchanged, because the program sends people back from Microsoft to the name that their browser asked for.
-4. Log in as the first manager, open *Manage* and fill in the address of the console.
+2. Make a tunnel in the Cloudflare dashboard, with `axum.example.org` as its public hostname and `http://127.0.0.1:8094` as the service. Copy the token of the tunnel.
+3. Put [docker-compose.yml](docker-compose.yml) and [.env.example](.env.example) in a folder on the computer. Rename `.env.example` to `.env` and fill it in:
 
-To try it on one computer without https, add the redirect URI `http://localhost:8094/login/callback` and open http://localhost:8094.
+   | Variable | Meaning |
+   | --- | --- |
+   | `AXUMWEB_TENANT_ID` | directory (tenant) ID of your organization |
+   | `AXUMWEB_CLIENT_ID` | application (client) ID |
+   | `AXUMWEB_CLIENT_SECRET` | client secret |
+   | `AXUMWEB_ADMIN` | object ID of the first manager: in the Entra admin center under *Users*, on the page of that person |
+   | `TUNNEL_TOKEN` | token of the tunnel |
 
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `AXUMWEB_TENANT_ID` | required | directory (tenant) ID of your organization |
-| `AXUMWEB_CLIENT_ID` | required | application (client) ID |
-| `AXUMWEB_CLIENT_SECRET` | required | client secret |
-| `AXUMWEB_ADMIN` | required | object ID of the first manager: in the Entra admin center under *Users*, on the page of that person |
-| `AXUMWEB_LISTEN` | `127.0.0.1:8094` | where the program listens |
-| `AXUMWEB_DATA` | `axumweb.json` | file in which the program keeps the settings, people and login history |
+4. Start it with `docker compose up -d`.
+5. Log in as the first manager, open *Manage* and fill in the address of the console.
+
+With another reverse proxy, leave `cloudflared` out of `docker-compose.yml` and send the https address to `http://127.0.0.1:8094`. The proxy must pass on WebSocket connections, and the host name unchanged, because the program sends people back from Microsoft to the name that their browser asked for.
+
+The management page tells when there is a new version. To update, run `docker compose pull` and `docker compose up -d`. The settings, people and login history are in the volume `data` and stay.
+
+For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs; `console` tells whether the panels can be operated.
 
 Operating is live: a fader you move in the browser moves on the air. Do the first test at a quiet moment.
 
@@ -65,7 +70,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - Every browser starts view-only. One browser operates at a time; another one can take over.
 - Operating stops after 2 minutes without an operation, and when the browser or the console drops out. It normally takes less than 10 seconds to notice that. Holding a button counts as operating. If the browser stops responding during that, operating stops within 2 seconds.
 - A button that was held is released when operating stops. If the console dropped out, that happens after reconnecting, and only if the button is still on there.
-- Always stop the program with Ctrl+C or by closing its window. It then releases held buttons, if the console can be reached.
+- `docker compose stop` releases held buttons, if the console can be reached. `docker kill` does not.
 
 ## Known limits
 
@@ -76,7 +81,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - Disabling an account at Microsoft only holds at the next login. Block that person under *Manage* as well.
 - Without internet nobody can log in. Whoever is logged in can go on, if the address of the page still works.
 - Between the proxy and the program the connection is not encrypted. Run them on the same computer.
-- The data file holds names and account names. On Linux and macOS only the user that runs the program can read it.
+- The volume `data` holds names and account names, not encrypted.
 - If the computer crashes or loses power while a button is held, that button stays on. Press it once, on the desk or on the page, to switch it off.
 - A button can stay on if the network fails as you release it, or if a manager changes the address while the console is away with a button held. Look at the console itself and press the button once if it is still on.
 - If the engine of the console restarts within 4 seconds while a button is held, releasing that button can switch a module on.
@@ -86,7 +91,9 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Development
 
-`./build.sh` makes the programs in `dist/`. `go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
+`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` (`127.0.0.1:8094`) sets where the program listens and `AXUMWEB_DATA` (`axumweb.json`) where it keeps its data. To log in without https, add the redirect URI `http://localhost:8094/login/callback` and open http://localhost:8094.
+
+`go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
 
 How the parts fit together is in [docs/protocol.md](docs/protocol.md).
 
