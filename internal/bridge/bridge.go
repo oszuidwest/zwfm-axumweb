@@ -417,6 +417,9 @@ func (b *Bridge) tick(now time.Time) error {
 	}
 	for _, n := range b.nodes {
 		b.releaseHeld(n, b.heard.Sub(b.missing)) // not in a new silence
+		if now.Sub(b.missing) > b.limits.release {
+			clear(n.held)
+		}
 		for _, number := range slices.Sorted(maps.Keys(n.faders)) {
 			b.send(n, number, n.faders[number])
 		}
@@ -592,9 +595,6 @@ func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
 			b.log.Info("releasing a button that was held when the connection was lost", "panel", n.panel.N, "object", number)
 			b.send(n, number, 0)
 		}
-	}
-	if addressed > b.limits.release {
-		clear(n.held)
 	}
 }
 
