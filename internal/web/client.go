@@ -10,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
+	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
 // client is one connected browser.
@@ -77,7 +78,7 @@ func (c *client) update(src *source, state bridge.State, updates []bridge.Update
 	}
 	c.known, c.state = true, state
 	for _, u := range updates {
-		if isCard(src.kinds[u.Panel], u.Object) {
+		if panel.Hidden(src.kinds[u.Panel], u.Object) {
 			continue
 		}
 		if v, ok := u.Value.(float64); ok && (math.IsNaN(v) || math.IsInf(v, 0)) {

@@ -1,6 +1,6 @@
 # How the parts fit together
 
-The program works with a D&R Axum that has fader or monitor panels with firmware 1 or 2. A manager fills in the address of the console on the page. The program finds the panels, their firmware versions and the button texts itself, and then shows the live state.
+The program works with a D&R Axum that has fader or monitor panels with firmware 1 or 2, or meter panels with firmware 8. A manager fills in the address of the console on the page. The program finds the panels, their firmware versions and the button texts itself, and then shows the live state.
 
 ## Packages
 

@@ -5,13 +5,9 @@ package web
 import (
 	"context"
 	"time"
-)
 
-// isCard reports whether an object belongs to the card reader of the monitor
-// panel. Those hold a name and a password and are never forwarded or logged.
-func isCard(kind string, object uint16) bool {
-	return kind == "monitor" && object >= 1086 && object <= 1088
-}
+	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
+)
 
 // isButton reports whether value 1 means pressed. For a fader or encoder it
 // is just a position or a step.
@@ -169,7 +165,7 @@ func (s *Server) sensor(c *client, m request) {
 	defer s.mu.Unlock()
 	kind := s.source.kinds[m.N]
 	value, ok := m.V.(float64)
-	if !ok || kind == "" || isCard(kind, m.O) { // no numbers here: it may be the card reader
+	if !ok || kind == "" || panel.Hidden(kind, m.O) { // no numbers here: it may be the card reader
 		s.log.Warn("invalid operation ignored", "browser", c.addr)
 		return
 	}

@@ -40,7 +40,7 @@ func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
 	t.Helper()
 	seen := &events{}
 	options.Log = seen.add
-	options.Panels = rack.Panels(2, true, false)
+	options.Panels = rack.Panels(2, true, true)
 	r, err := rack.Start(context.Background(), options)
 	if err != nil {
 		t.Fatal(err)
@@ -69,7 +69,7 @@ func runOn(t *testing.T, r *rack.Rack, config Config, engine time.Duration) *ses
 	return start(t, b, log)
 }
 
-// loaded waits until the console has sent the state of all three panels, and the
+// loaded waits until the console has sent the state of all four panels, and the
 // engine has announced itself.
 func loaded(t *testing.T, s *session) {
 	t.Helper()
@@ -80,7 +80,7 @@ func loaded(t *testing.T, s *session) {
 		for u := range s.viewer.values {
 			panels[u.Panel] = true
 		}
-		return s.viewer.state == State{Rack: true} && len(panels) == 3
+		return s.viewer.state == State{Rack: true} && len(panels) == 4
 	})
 	s.engineHeard(t)
 }
@@ -115,10 +115,12 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 	operate(t, s, 2, onButton, 0)
 	eventually(t, "the module switches", func() bool { return r.Module(5).On != on })
 
+	eventually(t, "the red light is off", func() bool { return s.viewer.has(Update{4, 1041, 0.0}) })
 	// Module 1 is off. It goes on, and the console restarts while the button is
 	// held, which switches all modules off. The release must not put it on air.
 	operate(t, s, 1, onButton, 1)
 	eventually(t, "module 1 goes on", func() bool { return r.Module(1).On })
+	eventually(t, "the red light goes on", func() bool { return s.viewer.has(Update{4, 1041, 1.0}) })
 	s.viewer.mu.Lock()
 	before := len(s.viewer.states)
 	s.viewer.mu.Unlock()
@@ -126,6 +128,7 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded(t, s)
+	eventually(t, "the red light goes off", func() bool { return s.viewer.has(Update{4, 1041, 0.0}) })
 	s.viewer.mu.Lock()
 	if !slices.Contains(s.viewer.states[before:], State{Problem: problemNoConnection}) {
 		t.Error("the loss of the console did not show")
@@ -237,7 +240,7 @@ func TestShortSilence(t *testing.T) {
 					t.Errorf("console got %q, want %d operations", got, want)
 				}
 			}
-			if n := requests() - before; n != 3 {
+			if n := requests() - before; n != len(r.Panels()) {
 				t.Errorf("%d address requests, want one for each panel", n)
 			}
 			if strings.Contains(s.log.String(), "no connection with the console") {

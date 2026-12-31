@@ -15,7 +15,8 @@ import (
 )
 
 // testdata/objects.txt was made by compiling the tables of Axum4FBPFrm_1.cpp,
-// Axum4FBPFrm_2.cpp, AxumCRMFrm_1.cpp and AxumCRMFrm_2.cpp with the codec of libmbn.
+// Axum4FBPFrm_2.cpp, AxumCRMFrm_1.cpp, AxumCRMFrm_2.cpp and AxumMeterFrm_8.cpp with
+// the codec of libmbn.
 // Each line has the panel, the firmware version, the object number, the update
 // frequency and the frame libmbn sends as object information, so it covers name,
 // type, size, range and default.
@@ -42,7 +43,7 @@ func TestTablesEqualOriginal(t *testing.T) {
 		if !ok {
 			t.Fatalf("no table for %v", id)
 		}
-		if id.firmware == 1 && kind.Private(number) {
+		if id.firmware == 1 && Hidden(id.kind, number) {
 			// Version 1 of the original leaves out an argument here and announces
 			// whatever is in memory. These objects are never used.
 			continue
@@ -77,7 +78,7 @@ func TestTablesEqualOriginal(t *testing.T) {
 		})
 	}
 	// The console deletes and rewrites its own table when this number differs.
-	for id, want := range map[table]int{{"fader", 1}: 120, {"fader", 2}: 120, {"monitor", 1}: 65, {"monitor", 2}: 65} {
+	for id, want := range map[table]int{{"fader", 1}: 120, {"fader", 2}: 120, {"monitor", 1}: 65, {"monitor", 2}: 65, {"meter", 8}: 136} {
 		kind, _ := Lookup(id.kind, id.firmware)
 		if len(kind.Objects) != want || seen[id] != want {
 			t.Errorf("%v: %d objects here, %d in the original, want %d", id, len(kind.Objects), seen[id], want)
@@ -91,7 +92,7 @@ func TestLookup(t *testing.T) {
 		firmware byte
 		product  uint16 // 0: no table
 	}{
-		{"fader", 1, 1000}, {"fader", 2, 1000}, {"monitor", 1, 1002}, {"monitor", 2, 1002},
+		{"fader", 1, 1000}, {"fader", 2, 1000}, {"monitor", 1, 1002}, {"monitor", 2, 1002}, {"meter", 8, 1003},
 		{"fader", 0, 0}, {"fader", 3, 0}, {"monitor", 3, 0}, {"meter", 2, 0},
 	} {
 		kind, ok := Lookup(tt.kind, tt.firmware)
@@ -101,11 +102,16 @@ func TestLookup(t *testing.T) {
 	}
 }
 
-func TestPrivateCoversExactlyTheCardObjects(t *testing.T) {
-	for _, k := range []Kind{fader(), monitor()} {
+func TestHidden(t *testing.T) {
+	for name, k := range map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()} {
 		for i, o := range k.Objects {
-			if got, want := k.Private(mambanet.FirstObject+uint16(i)), strings.HasPrefix(o.Description, "Chipcard"); got != want {
-				t.Errorf("product %d %q: private %v", k.Product, o.Description, got)
+			hidden := Hidden(name, mambanet.FirstObject+uint16(i))
+			if name == "meter" { // nothing on it can be operated
+				if o.Sensor.Type != mambanet.NoData && !hidden {
+					t.Errorf("%q of the meter panel can be operated", o.Description)
+				}
+			} else if hidden != strings.HasPrefix(o.Description, "Chipcard") {
+				t.Errorf("%s %q: hidden %v", name, o.Description, hidden)
 			}
 		}
 	}
