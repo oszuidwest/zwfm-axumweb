@@ -26,6 +26,8 @@ func TestStateNeedsTheKey(t *testing.T) {
 	}{
 		{"no key set", "", "Bearer ", stranger, http.StatusNotFound},
 		{"right", right, "Bearer " + right, stranger, http.StatusOK},
+		{"small letter", right, "bearer " + right, stranger, http.StatusOK},
+		{"another scheme", right, "Basic " + right, stranger, http.StatusUnauthorized},
 		{"wrong", right, "Bearer " + right[1:] + "0", stranger, http.StatusUnauthorized},
 		{"beginning of the right one", right, "Bearer " + right[:31], stranger, http.StatusUnauthorized},
 		{"none", right, "", stranger, http.StatusUnauthorized},
