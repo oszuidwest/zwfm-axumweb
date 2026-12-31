@@ -149,7 +149,7 @@ func TestLoginRolesAndHistory(t *testing.T) {
 		t.Errorf("history in the file: %+v", d.Logins)
 	}
 	if info, err := os.Stat(s.file); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
-		t.Errorf("file: %v, %v", info.Mode(), err)
+		t.Errorf("file: %v, %v", info, err)
 	}
 }
 

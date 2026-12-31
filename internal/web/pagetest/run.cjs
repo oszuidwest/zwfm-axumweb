@@ -492,8 +492,9 @@ const parts = {
     await role.focus(); await role.selectOption("manage"); await p.waitForTimeout(100);
     check("the focus stays on the role", await role.evaluate(e => e === document.activeElement && e.value === "manage"));
     wait = 300;
-    await p.fill("#station", " Radio Four "); await p.click("#settings button"); await p.fill("#console", "192.0.2.3"); await p.waitForTimeout(400);
+    await p.fill("#station", " Radio Four "); await p.click("#settings button"); await p.fill("#console", "192.0.2.3"); await role.selectOption("watch"); await p.waitForTimeout(400);
     check("typed during a save: stays", await p.inputValue("#station") === "Radio Four" && await p.inputValue("#console") === "192.0.2.3", [await p.inputValue("#station"), await p.inputValue("#console")]);
+    check("another role during a save: stays", await role.inputValue() === "watch");
     wait = 0;
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);

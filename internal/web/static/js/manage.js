@@ -15,16 +15,17 @@
     const answer = await fetch("/api/manage" + path, change && { method: "PATCH", body: JSON.stringify(change) }).catch(() => null);
     if ([401, 403].includes(answer?.status)) return location.replace("/");   // logged out, or no manager
     if (answer?.ok) held = await answer.json();
-    if (held && !(answer?.ok && path.startsWith("/users/"))) show(held, answer?.ok && change);   // a saved role is already on the page
+    if (held && !(answer?.ok && path.startsWith("/users/"))) show(held, path, answer?.ok && change);   // a saved role is already on the page
     say(!answer?.ok ? Axum.sentence("save", answer?.status) : change ? t("saved") : "");
   }
 
-  function show({ settings, users, logins }, sent) {
+  function show({ settings, users, logins }, path, sent) {
     for (const i of inputs) {
       const value = settings[i.name] || (i.type === "color" ? NO_COLOR : "");
       if (i.value === (sent?.[i.name] ?? i.defaultValue)) i.value = value;   // a field that somebody is changing keeps their text
       i.defaultValue = value;
     }
+    if (path === "/settings") return;          // a role may just have been changed
     $("users").replaceChildren(...users.map(person));
     $("logins").replaceChildren(...logins.map(l => {
       const row = el("li");
