@@ -161,6 +161,9 @@ func TestManagePage(t *testing.T) {
 	if !strings.Contains(page, "Sam &lt;b&gt;") || strings.Contains(page, "Sam <b>") {
 		t.Error("a name is in the page as code")
 	}
+	if !strings.Contains(page, "<span>"+Version+"</span> <a href=") {
+		t.Error("the version or the link to a new one is missing")
+	}
 	var names []string
 	for _, m := range formPattern.FindAllStringSubmatch(page, -1) {
 		if m[1] == "" || m[1] != m[2] {
@@ -294,5 +297,8 @@ func TestStatus(t *testing.T) {
 		if status, _, body := stranger.do("GET", "/status", ""); status != http.StatusOK || strings.TrimSpace(body) != want {
 			t.Errorf("status %d: %s, want %s", status, body, want)
 		}
+	}
+	if n := s.surface.subscribers(); n != 0 {
+		t.Errorf("%d subscriptions are left", n)
 	}
 }

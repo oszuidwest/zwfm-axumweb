@@ -526,7 +526,7 @@ const parts = {
       const response = await route.fetch();
       await route.fulfill({ response, body: (await response.text()).replace(/<p class="version">.*/, line.replace("{{.Version}}", running).replace(/{{.*?}}/g, "")) });
     });
-    await p.route("https://api.github.com/**", route => { asked++; return route.fulfill({ status: latest ? 200 : 404, headers: { "access-control-allow-origin": "*" }, json: { tag_name: latest } }); });
+    await p.route("https://api.github.com/**", route => { asked += route.request().url().endsWith("/repos/oszuidwest/zwfm-axumweb/releases/latest"); return route.fulfill({ status: latest ? 200 : 404, headers: { "access-control-allow-origin": "*" }, json: { tag_name: latest } }); });
     const notice = async (...now) => { [running, latest] = now; await p.goto(program.address + "manage"); await p.waitForTimeout(200); return p.locator(".version a:visible").allInnerTexts(); };
     check("tells about another release than this one", same(await notice("v1.0.0", "v1.1.0"), ["Er is een nieuwe versie: v1.1.0"]));
     check("nothing to tell: the same release, or none at all", same(await notice("v1.1.0", "v1.1.0"), []) && same(await notice("v1.1.0"), []) && asked === 3, asked);
