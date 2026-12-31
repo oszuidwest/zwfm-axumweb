@@ -280,7 +280,8 @@
     if (query.has("demo")) return;             // simulator, without the program
     const answer = await fetch("/api/me", { signal: AbortSignal.timeout(5000) }).catch(() => null);
     if (answer?.status === 401) return location.replace("/login");
-    if (!answer?.ok) return;
+    clearTimeout(whoAmI.timer);
+    if (!answer?.ok) { whoAmI.timer = setTimeout(whoAmI, 4000); return; }
     const me = await answer.json();
     state.role = me.role;
     $("me").hidden = false;

@@ -416,13 +416,13 @@ const parts = {
   },
 
   async "Rights on the page"(check) {
-    let me = { name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, status401 = false;
+    let me = { name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, failure = 0;
     const mock = new Mock([{ t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
     const attach = async p => {
       await mock.attach(p);
       await p.route("**/api/me", async route => {
         await new Promise(done => setTimeout(done, 200));       // after the panels
-        return status401 ? route.fulfill({ status: 401 }) : route.fulfill({ json: me });
+        return failure ? route.fulfill({ status: failure }) : route.fulfill({ json: me });
       });
       await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
     };
@@ -449,7 +449,11 @@ const parts = {
     await p.click("#me summary"); mock.send(status({ busy: true })); await p.waitForTimeout(200);
     check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await p.evaluate(() => document.documentElement.scrollHeight) <= 960);
     await p.shot("me-600");
-    status401 = true;
+    failure = 503;
+    await p.reload(); await p.waitForTimeout(500);
+    failure = 0;
+    check("who is logged in is asked again after a failure", await p.isHidden("#me") && await p.locator("#me").waitFor({ timeout: 6000 }).then(() => true, () => false));
+    failure = 401;
     await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
     check("session ended: to the login page", p.url().endsWith("/login"), p.url());
     check("no errors", !p.errors.length, p.errors);
