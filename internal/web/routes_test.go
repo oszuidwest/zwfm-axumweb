@@ -177,14 +177,6 @@ func TestManagePage(t *testing.T) {
 			t.Errorf("a form also sends %q", m[1])
 		}
 	}
-
-	demo := New(s.surface, access.NewDemo(), nil, slog.New(slog.DiscardHandler))
-	t.Cleanup(demo.Close)
-	w := httptest.NewRecorder()
-	demo.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/manage", http.NoBody))
-	if page := w.Body.String(); !strings.Contains(page, "settings/station") || strings.Contains(page, "settings/console") {
-		t.Error("the demo must show the settings without the address of the console")
-	}
 }
 
 // What the answer to a change is. Which values are right is for the store.
@@ -198,17 +190,18 @@ func TestManage(t *testing.T) {
 		who              *person
 		at               string
 	}{
-		{"by a viewer", station, "value=Mine", viewer, "/"},
-		{"by a stranger", station, "value=Mine", stranger, "/login"},
 		{"role", "/manage/people/id-sam/role", "value=operate", manager, "/manage#people/id-sam/role"},
 		{"console", "/manage/settings/console", "value=192.0.2.1", manager, "/manage#settings/console"},
 		{"colour", "/manage/settings/color", "value=%23112233", manager, "/manage#settings/color"},
 		{"port that does not exist", "/manage/settings/console", "value=192.0.2.1:65536", manager, invalid},
 		// A request holds one value, and half a request changes nothing.
 		{"other fields", station, "station=Mine&console=192.0.2.9&color=%23ffffff", manager, invalid},
-		{"too much", station, "value=" + strings.Repeat("x", maxBody), manager, invalid},
+		{"too much", station, "value=Mine&more=" + strings.Repeat("x", maxBody), manager, invalid},
 		{"without a body", station, "", manager, invalid},
+		{"spoiled", station, "value=Mine&console=%zz", manager, invalid},
 		{"fields that ride along", station, "value=+Radio+Two+&console=192.0.2.9&color=%23ffffff", manager, "/manage#settings/station"},
+		{"by a viewer", station, "value=Mine", viewer, "/"},
+		{"by a stranger", station, "value=Mine", stranger, "/login"},
 	} {
 		if status, at, _ := tt.who.do(http.MethodPost, tt.path, tt.body); status != http.StatusOK || at != tt.at {
 			t.Errorf("%s: status %d, ended at %q, want %q", tt.name, status, at, tt.at)

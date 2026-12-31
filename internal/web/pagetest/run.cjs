@@ -455,11 +455,11 @@ const parts = {
     await p.click("#me summary");
     check("the demo has no login: nothing to log out of, and no colour", await p.isHidden("#logout") && await p.isVisible("#to-manage") && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "");
 
-    mock.first[0] = me({ name: "Robin", role: "manage" });
+    mock.first[0] = me({ name: "Robin" });
     await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
     check("the panels fit under the bar with the name", await fits(844));
     await send(me({ role: "manage" }));
-    check("a longer name later: the panels fit again", await fits(844) && await p.innerText("#me summary") === "Robin van den Example");
+    check("a longer name and the switch later: the panels fit again", await fits(844) && await p.isVisible("#mode") && await p.innerText("#me summary") === "Robin van den Example");
     await p.click("#me summary");
     const menu = await p.locator(".me-menu").boundingBox();
     check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
@@ -493,8 +493,9 @@ const parts = {
     check("the page comes back with the new role, says so and shows where", await p.innerText(role("alex") + ' [aria-pressed="true"]') === "bedienen" && await p.innerText(".saved") === "Opgeslagen."
       && await p.locator(":target").getAttribute("id") === "people/alex/role" && at.y >= bar.height && at.y + at.height <= 900, at);
     check("what was typed elsewhere did not ride along", await p.inputValue("#station") === "Radio Example");
-    await p.keyboard.press("Tab");
-    check("the keyboard goes on at the form that was sent", await p.evaluate(() => document.activeElement.closest("form")?.id) === "people/alex/role");
+    const focus = () => p.evaluate(() => `${document.activeElement.tagName} in ${document.activeElement.closest("form")?.id}`);
+    const sent = await focus(); await p.keyboard.press("Tab");
+    check("the focus is on the form that was sent, and the keyboard goes on there", sent === "FORM in people/alex/role" && await focus() === "BUTTON in people/alex/role", sent);
 
     await p.fill("#station", "Radio Twee"); await press();
     check("a setting is one value too", same(posts.at(-1), ["/manage/settings/station", "value=Radio+Twee"]) && await p.inputValue("#station") === "Radio Twee", posts.at(-1));
@@ -517,6 +518,10 @@ const parts = {
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
     await p.shot("manage-390-nl");
+    /* 192.0.2.1 is an address for examples. */
+    const saved = await p.evaluate(() => fetch("/manage/settings/console", { method: "POST", body: new URLSearchParams({ value: "192.0.2.1" }) }).then(answer => answer.url));
+    await p.goto(program.address); await p.waitForTimeout(3000);
+    check("the demo never leaves its own console, whatever address is saved", saved.endsWith("/manage") && await p.evaluate(() => document.body.dataset.conn) === "ok");
     check("no errors", !p.errors.length, p.errors);
   },
 

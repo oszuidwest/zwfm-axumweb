@@ -157,14 +157,20 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
-| `POST /manage/settings/{name}` | managers | `value=192.0.2.10` for `console`, `value=Radio Example` for `station`, `value=#1f56c8` for `color` |
-| `POST /manage/people/{id}/role` | managers | `value=watch`, `operate` or `manage` |
-| `POST /manage/people/{id}/blocked` | managers | `value=true` or `false` |
+| `POST /manage/{name}` | managers | one change: the form field `value` for the value with that name |
 
-The program fills in the login and the management page itself (`internal/web/pages`); the management page holds no state of its own and needs no script to work. Every form on it sends one value to the address of that value, so a change cannot touch anything else. The answer sends the browser back to `/manage`: to the place of the change, such as `/manage#people/{id}/role`, or with `?problem=invalid` or `?problem=failed`. The page it then gets shows everything as it is at that moment.
+| Name | Value |
+| --- | --- |
+| `settings/console` | `192.0.2.10`, a name, or one of them with a port; empty for none |
+| `settings/station` | `Radio Example`, 40 characters at most |
+| `settings/color` | `#1f56c8` |
+| `people/{id}/role` | `watch`, `operate` or `manage` |
+| `people/{id}/blocked` | `true` or `false` |
 
-Whether the maker of a change is a manager is decided in the store, in the same step as the change itself. Changes from the page of another site are refused.
+The program fills in the login and the management page itself (`internal/web/pages`). The management page keeps nothing in the browser: every form on it holds one value and sends it to the address with its name, so a change cannot touch anything else. The answer sends the browser back to `/manage`: to the form of the change, such as `/manage#people/{id}/role`, or with `?problem=invalid` or `?problem=failed`. The page it then gets shows everything as it is at that moment.
 
-The address of the page is no setting. The program sends people back from Microsoft to `https://` plus the host name that their browser asked for, and Microsoft only accepts the redirect URIs that are registered with the application. The cookies carry the `__Host-` prefix, so a browser returns them to that host name only. Only a browser on the computer itself, at `localhost` or a loopback address, goes without https.
+`Store.Set` of `internal/access` is the only way to change a value. It decides in the same step whether the maker of the change is a manager and whether the value can be right. Changes from the page of another site are refused.
+
+The address of the page is no setting. The program sends people back from Microsoft to `https://` plus the host name that their browser asked for, and Microsoft only accepts the redirect URIs that are registered with the application. The cookies carry the `__Host-` prefix, so a browser returns them to that host name only: a web site that points a name of its own at the program finds nobody logged in there. Only a browser on the computer itself, at `localhost` or a loopback address, goes without https.
 
 A new address is one line in `routes` of `internal/web`, in the group that says who may have it: without a login, logged in, or managers.
