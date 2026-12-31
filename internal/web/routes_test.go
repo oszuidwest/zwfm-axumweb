@@ -280,3 +280,19 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 		s.eventually(t, time.Second, want)
 	}
 }
+
+// The status is for everybody, so it must not say more than this.
+func TestStatus(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	stranger := s.enter(t, entra.Person{})
+	for state, want := range map[bridge.State]string{
+		{Rack: true}:               `{"console":true,"problem":"","version":"dev"}`,
+		{Problem: "no-connection"}: `{"console":false,"problem":"no-connection","version":"dev"}`,
+	} {
+		s.surface.publish(state)
+		if status, _, body := stranger.do("GET", "/status", ""); status != http.StatusOK || strings.TrimSpace(body) != want {
+			t.Errorf("status %d: %s, want %s", status, body, want)
+		}
+	}
+}

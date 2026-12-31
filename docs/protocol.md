@@ -155,6 +155,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | Address | Who | What |
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
+| `GET /status` | everybody | for monitoring: whether the panels can be operated, the problem code and the version |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
 | `POST /manage/{name}` | managers | one change: the form field `value` for the value with that name |

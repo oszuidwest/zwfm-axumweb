@@ -16,6 +16,9 @@ import (
 
 const maxBody = 4096
 
+// Version is filled in when a release is built.
+var Version = "dev"
+
 // The login and the management page are filled in here, from what the program knows at
 // that moment. The console page is a plain file: all it shows comes over /ws.
 var pages = template.Must(template.ParseFS(embedded, "pages/*.html"))
@@ -78,7 +81,7 @@ func (s *Server) routes() *http.ServeMux {
 		}
 		s.show(w, "manage.html", map[string]any{
 			"Data": s.gate.Store().Data(), "Roles": access.Roles, "Demo": s.gate.Demo(), "Problem": r.URL.Query().Get("problem"),
-			"Version": Version, "Latest": s.latest.Load(),
+			"Version": Version,
 		})
 	})
 	mux.HandleFunc("POST /manage/{name...}", s.change)
@@ -110,8 +113,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	// Another site must not show the page in a frame: a click there would operate the console.
+	// The management page asks GitHub which release is the latest.
 	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+
-		"; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		" https://api.github.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	s.handler.ServeHTTP(w, r)
 }
 

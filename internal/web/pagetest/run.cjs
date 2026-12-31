@@ -35,7 +35,7 @@ let browser, address, program;
 
 /* Builds the program and starts its demo on a free port. */
 async function startProgram() {
-  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "axumweb-")), file = path.join(folder, "axumweb.exe");
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "axumweb-")), file = path.join(folder, "axumweb");
   execFileSync("go", ["build", "-o", file, "."], { cwd: path.join(__dirname, "../../.."), stdio: "inherit" });
   const child = spawn(file, ["-demo"], { env: { ...process.env, AXUMWEB_LISTEN: "127.0.0.1:0" }, stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
@@ -518,6 +518,20 @@ const parts = {
     const elsewhere = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
     await mock.attach(other); await other.goto(program.address);
     check("somebody who is no manager in another tab: this page loads again", await elsewhere);
+
+    /* The demo of a developer has no link, so this takes the line from the template. */
+    const line = /<p class="version">.*/.exec(fs.readFileSync(path.join(__dirname, "../pages/manage.html"), "utf8"))[0];
+    let running, latest, asked = 0;
+    await p.route("**/manage", async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: (await response.text()).replace(/<p class="version">.*/, line.replace("{{.Version}}", running).replace(/{{.*?}}/g, "")) });
+    });
+    await p.route("https://api.github.com/**", route => { asked++; return route.fulfill({ status: latest ? 200 : 404, headers: { "access-control-allow-origin": "*" }, json: { tag_name: latest } }); });
+    const notice = async (...now) => { [running, latest] = now; await p.goto(program.address + "manage"); await p.waitForTimeout(200); return p.locator(".version a:visible").allInnerTexts(); };
+    check("tells about another release than this one", same(await notice("v1.0.0", "v1.1.0"), ["Er is een nieuwe versie: v1.1.0"]));
+    check("nothing to tell: the same release, or none at all", same(await notice("v1.1.0", "v1.1.0"), []) && same(await notice("v1.1.0"), []) && asked === 3, asked);
+    check("a trial version and a build of a developer do not ask", same(await notice("v1.2.0-beta.1", "v1.1.0"), []) && same(await notice("dev", "v1.1.0"), []) && asked === 3, asked);
+    await p.unroute("**/manage");
 
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
