@@ -39,7 +39,7 @@ Axum.METER = {
 
 /* Fader position (0-1023) to dB: points from the console's default table, linear in between.
    The table is for a panel with +10 dB at the top; with 0 dB at the top everything is 10 dB lower. */
-Axum.CURVE = [[25, -90], [41, -60], [107, -50], [153, -40], [285, -30], [408, -20], [536, -10], [648, -5], [815, 0], [913, 5], [1021, 10]];
+Axum.CURVE = [[0, -138], [40, -60], [107, -50], [153, -40], [285, -30], [408, -20], [536, -10], [648, -5], [815, 0], [913, 5], [1021, 10]];
 Axum.interpolate = (points, x) => {
   if (x <= points[0][0]) return points[0][1];
   for (let i = 1; i < points.length; i++) {

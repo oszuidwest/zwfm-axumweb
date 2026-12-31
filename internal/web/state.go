@@ -14,7 +14,7 @@ import (
 
 // curve has the level in dB at some positions of a fader, with a straight line between
 // them. It is the one of the page (js/objects.js), for a panel with +10 dB at the top.
-var curve = [][2]float64{{25, -90}, {41, -60}, {107, -50}, {153, -40}, {285, -30}, {408, -20}, {536, -10}, {648, -5}, {815, 0}, {913, 5}, {1021, 10}}
+var curve = [][2]float64{{0, -138}, {40, -60}, {107, -50}, {153, -40}, {285, -30}, {408, -20}, {536, -10}, {648, -5}, {815, 0}, {913, 5}, {1021, 10}}
 
 // level returns the level of a fader in dB, or nil when it is closed. The console takes
 // a fader for closed at -80 dB, also for its red lights (engine.c:14852).
