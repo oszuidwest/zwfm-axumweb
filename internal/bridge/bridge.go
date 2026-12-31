@@ -474,19 +474,16 @@ func (b *Bridge) refresh() {
 			addressed, n.ready = false, false
 			clear(n.values)
 			clear(n.faders)
+			maps.Copy(n.held, n.pressed)
+			clear(n.pressed)
 		}
 		loaded = loaded || n.ready
 	}
 	if addressed {
 		b.warned = false
-	} else { // nothing can be operated now, so held buttons of every panel wait
+	} else { // Nothing can be operated now. A panel that still has its address can be released.
 		for _, n := range b.nodes {
-			for number := range n.pressed {
-				if n.values[number] != 0.0 { // off: a late release could switch it on again
-					n.held[number] = true
-				}
-			}
-			clear(n.pressed)
+			b.release(n)
 		}
 	}
 	s := State{Rack: b.connected && addressed && loaded && !b.quiet && b.other.IsZero()}
@@ -589,15 +586,15 @@ func (b *Bridge) release(n *node) {
 // releaseHeld releases the buttons that were held when the connection was lost and are
 // still on. addressed is how long after the last address we heard from the console.
 func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
-	if addressed > b.limits.release {
-		clear(n.held)
-	}
 	for _, number := range slices.Sorted(maps.Keys(n.held)) {
 		if n.values[number] != nil && addressed > b.limits.load {
 			delete(n.held, number)
 			b.log.Info("releasing a button that was held when the connection was lost", "panel", n.panel.N, "object", number)
 			b.send(n, number, 0)
 		}
+	}
+	if addressed > b.limits.release {
+		clear(n.held)
 	}
 }
 

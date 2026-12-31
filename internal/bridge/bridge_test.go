@@ -449,106 +449,108 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 // panel. It ignores a release at that moment, and a second one could switch the button on.
 func TestOldMessageBeforeLoading(t *testing.T) {
 	t.Parallel()
-	const button = 1044
-	b := unconnected(t)
-	start := time.Now()
-	b.connected, b.missing = true, start.Add(-time.Minute)
-	for i, n := range b.nodes {
-		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
-	}
-	n := b.nodes[0]
-	n.pressed[button] = true
-	// The console takes the address and gives it back before the next tick.
-	b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
-	b.handle(assignment(n.Identity, 8), start)
-	release, err := n.operation(button, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
-	for _, step := range []struct {
-		name  string
-		after time.Duration
-		heard bool
-		want  int
-	}{
-		{"old message", time.Second, true, 0},
-		{"silent again", 3 * time.Second, false, 0},
-		{"loaded", 3 * time.Second, true, 1},
-		{"later", 4 * time.Second, true, 0},
+	for name, loaded := range map[string]time.Duration{
+		"soon": 3 * time.Second,
+		"value known, limit over at the next tick": 11 * time.Second,
 	} {
-		now := start.Add(step.after)
-		if step.heard {
-			b.handle(on, now)
-		}
-		if err := b.tick(now); err != nil {
-			t.Fatal(err)
-		}
-		releases := 0
-		for _, m := range b.outgoing() {
-			if slices.Equal(m.Data, release.Data) {
-				releases++
-			}
-		}
-		if releases != step.want {
-			t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
-		}
-	}
-}
-
-// When another panel loses its address the page can no longer operate, so the button has to be
-// released once that panel is back. The panel with the button was loaded all the time. When the
-// press has switched the lamp off, a late release would switch it on again.
-func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
-	t.Parallel()
-	const button = 1060
-	for _, tt := range []struct {
-		name     string
-		lamp     uint32
-		released []int // after how many seconds
-	}{
-		{"lamp on", 1, []int{3}},
-		{"lamp off", 0, nil},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
+			const button = 1044
 			b := unconnected(t)
 			start := time.Now()
 			b.connected, b.missing = true, start.Add(-time.Minute)
 			for i, n := range b.nodes {
 				b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 			}
-			lamp := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(tt.lamp, 1))
-			b.handle(lamp, start)
-			if err := b.Sensor(1, button, 1); err != nil {
-				t.Fatal(err)
-			}
-			b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
-			if err := b.Sensor(1, button, 0); err == nil {
-				t.Error("still operating while a panel has no address")
-			}
-			b.handle(assignment(monitor1, 9), start)
-			release, err := b.nodes[0].operation(button, 0)
+			n := b.nodes[0]
+			n.pressed[button] = true
+			// The console takes the address and gives it back before the next tick.
+			b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
+			b.handle(assignment(n.Identity, 8), start)
+			release, err := n.operation(button, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var released []int
-			for second := 1; second <= 12; second++ {
-				now := start.Add(time.Duration(second) * time.Second)
-				b.handle(announcement(mambanet.Identity{Manufacturer: 1, Product: 13, Unique: 1}, mambanet.ServiceValid|mambanet.ServiceEngine), now)
+			on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
+			for _, step := range []struct {
+				name  string
+				after time.Duration
+				heard bool
+				want  int
+			}{
+				{"old message", time.Second, true, 0},
+				{"silent again", 3 * time.Second, false, 0},
+				{"loaded", loaded, true, 1},
+				{"later", loaded + time.Second, true, 0},
+			} {
+				now := start.Add(step.after)
+				if step.heard {
+					b.handle(on, now)
+				}
 				if err := b.tick(now); err != nil {
 					t.Fatal(err)
 				}
+				releases := 0
 				for _, m := range b.outgoing() {
 					if slices.Equal(m.Data, release.Data) {
-						released = append(released, second)
+						releases++
 					}
 				}
-			}
-			if !slices.Equal(released, tt.released) {
-				t.Errorf("released after %v seconds, want %v", released, tt.released)
+				if releases != step.want {
+					t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
+				}
 			}
 		})
+	}
+}
+
+// When another panel loses its address, nothing can be operated any more. The console is still
+// there, so the button is released at once and not again later, whatever its lamp shows.
+func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
+	t.Parallel()
+	const button = 1060
+	b := unconnected(t)
+	start := time.Now()
+	b.connected, b.missing = true, start.Add(-time.Minute)
+	for i, n := range b.nodes {
+		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
+	}
+	lamp := func(on uint32) mambanet.Message {
+		return (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(on, 1))
+	}
+	b.handle(lamp(0), start)
+	if err := b.Sensor(1, button, 1); err != nil {
+		t.Fatal(err)
+	}
+	release, err := b.nodes[0].operation(button, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := func() (count int) {
+		for _, m := range b.outgoing() {
+			if slices.Equal(m.Data, release.Data) {
+				count++
+			}
+		}
+		return count
+	}
+	b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
+	if got := releases(); got != 1 {
+		t.Errorf("%d releases when the other panel lost its address, want 1", got)
+	}
+	if err := b.Sensor(1, button, 0); err == nil {
+		t.Error("still operating while a panel has no address")
+	}
+	b.handle(assignment(monitor1, 9), start)
+	for second := range 12 {
+		now := start.Add(time.Duration(second) * time.Second)
+		b.handle(lamp(1), now)
+		if err := b.tick(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := releases(); got != 0 {
+		t.Errorf("%d more releases later, want 0", got)
 	}
 }
 
