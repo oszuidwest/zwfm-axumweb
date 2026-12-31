@@ -521,7 +521,7 @@ const parts = {
     check("and is gone then", same(await tags(), []), await tags());
     await send(touch(1048, false), touch(1032, false), touch(1024, true, 9));
     check("a tap and a turn show for a moment, an unknown panel is no problem", same((await tags()).map(q => q[1]), ["Eva", "Eva"]) && (await tags()).some(q => q[0] === PFL), await tags());
-    await send(touch(1048, true), status({ rack: false, problem: "no-connection" }));
+    await send(touch(1048, true)); await send(status({ rack: false, problem: "no-connection" }), touch(1048, true));
     check("console lost: no names", same(await tags(), []), await tags());
     await send(status({ busy: true }), touch(1048, true));
     await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048, true));
