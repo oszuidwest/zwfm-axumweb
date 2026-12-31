@@ -165,29 +165,6 @@ func TestNetworkBreakWithHeldButtons(t *testing.T) {
 	eventually(t, "both are off", func() bool { return !r.Module(1).Talkback && !r.Module(2).On })
 }
 
-// The buttons are let go while the network is away for a second, too short to notice.
-func TestReleaseDuringShortSilence(t *testing.T) {
-	t.Parallel()
-	r, _ := startRack(t, rack.Options{RequestHold: time.Millisecond})
-	s := runOn(t, r, Config{}, 10*time.Second)
-	loaded(t, s)
-	const talkback, onButton = 1044, 1061
-	operate(t, s, 1, talkback, 1)
-	operate(t, s, 1, onButton, 1)
-	eventually(t, "both are on", func() bool { return r.Module(1).Talkback && r.Module(2).On })
-	time.Sleep(longPress)
-	r.CutNetwork(true)
-	operate(t, s, 1, talkback, 0)
-	operate(t, s, 1, onButton, 0)
-	time.Sleep(time.Second)
-	r.CutNetwork(false)
-	eventually(t, "both are off", func() bool { return !r.Module(1).Talkback && !r.Module(2).On })
-	eventually(t, "nothing is pending", func() bool { return !s.Pending() })
-	if s.viewer.now() != (State{Rack: true}) {
-		t.Errorf("state is %+v", s.viewer.now())
-	}
-}
-
 // The network is away for 5 seconds, too short to connect again.
 func TestShortSilence(t *testing.T) {
 	t.Parallel()

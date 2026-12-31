@@ -457,7 +457,7 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 	}
 	n := b.nodes[0]
-	n.pressed[button] = press{}
+	n.pressed[button] = true
 	// The console takes the address and gives it back before the next tick.
 	b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
 	b.handle(assignment(n.Identity, 8), start)
@@ -493,88 +493,6 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		if releases != step.want {
 			t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
 		}
-	}
-}
-
-// A release is sent again only when the engine did not confirm it, and the button is
-// still on when the console has been back long enough to have sent its value.
-func TestLostRelease(t *testing.T) {
-	t.Parallel()
-	const button = 1044
-	c := &console{t: t}
-	lamp := func(v uint32) mambanet.Message {
-		return c.object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(v, 1))
-	}
-	confirmation := func(address uint32) mambanet.Message {
-		m := c.object(&fakeNode{address: address}, button, mambanet.SensorResponse, mambanet.StateValue(0, 1))
-		m.ID, m.Ack = button, true
-		return m
-	}
-	other := c.object(&fakeNode{address: 9}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
-	type step struct {
-		after   time.Duration // the release
-		message mambanet.Message
-	}
-	for _, tt := range []struct {
-		name   string
-		before uint32 // value of the button
-		held   time.Duration
-		steps  []step
-		want   int // releases after the first one
-	}{
-		{"confirmed", 0, time.Second, []step{{90 * time.Millisecond, confirmation(8)}, {time.Second, lamp(1)}, {4 * time.Second, lamp(1)}}, 0},
-		{"another panel confirmed", 0, time.Second, []step{{90 * time.Millisecond, confirmation(9)}, {time.Second, other}, {4 * time.Second, other}}, 1},
-		{"still on", 0, time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 1},
-		{"the value of the press comes late", 0, time.Second, []step{{40 * time.Millisecond, lamp(0)}, {time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
-		{"only the confirmation is lost", 0, time.Second, []step{{time.Second, other}, {1900 * time.Millisecond, lamp(0)}, {4 * time.Second, other}}, 0},
-		{"off, and on again on the console", 0, time.Second, []step{{time.Second, lamp(0)}, {2 * time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
-		{"not back long enough", 0, time.Second, []step{{time.Second, other}, {2900 * time.Millisecond, other}}, 0},
-		{"silent again", 0, time.Second, []step{{time.Second, other}, {1100 * time.Millisecond, other}, {4 * time.Second, mambanet.Message{}}}, 0},
-		{"short press", 0, 700 * time.Millisecond, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
-		{"was on already", 1, time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			b := unconnected(t)
-			start := time.Now()
-			b.connected = true
-			for i, n := range b.nodes {
-				b.handle(assignment(n.Identity, uint32(8+i)), start)
-			}
-			b.handle(lamp(tt.before), start)
-			s := &session{Bridge: b}
-			operate(t, s, 1, button, 1)
-			if p := b.nodes[0].pressed[button]; p.off != (tt.before == 0) {
-				t.Errorf("off before the press is %v", p.off)
-			}
-			b.handle(lamp(1), start)
-			b.nodes[0].pressed[button] = press{time.Now().Add(-tt.held), tt.before == 0}
-			operate(t, s, 1, button, 0)
-			start = time.Now()
-			releases := func() int {
-				count := 0
-				for _, m := range b.outgoing() {
-					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button && o.Data[0] == 0 {
-						count++
-					}
-				}
-				return count
-			}
-			if n := releases(); n != 1 {
-				t.Fatalf("%d releases, want 1", n)
-			}
-			for _, step := range tt.steps {
-				if now := start.Add(step.after); step.message.Data != nil {
-					b.handle(step.message, now)
-				}
-				if err := b.tick(start.Add(step.after)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if n := releases(); n != tt.want {
-				t.Errorf("%d more releases, want %d", n, tt.want)
-			}
-		})
 	}
 }
 

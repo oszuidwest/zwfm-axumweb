@@ -198,11 +198,6 @@ func (c *console) handle(m mambanet.Message) {
 		case o.Action == mambanet.SensorChanged:
 			op := operation{id.Product, o.Number, int(value), time.Now()}
 			if n.loaded {
-				if m.ID != 0 {
-					answer := c.object(n, o.Number, mambanet.SensorResponse, o.Value)
-					answer.ID, answer.Ack = m.ID, true
-					c.send(answer)
-				}
 				c.operations = append(c.operations, op)
 			} else {
 				c.ignored = append(c.ignored, op)
