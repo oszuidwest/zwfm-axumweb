@@ -4,6 +4,7 @@ package web
 
 import (
 	"encoding/json"
+	"math"
 	"net/http"
 	"regexp"
 	"slices"
@@ -26,7 +27,7 @@ func TestStateNeedsTheKey(t *testing.T) {
 	}{
 		{"no key set", "", "Bearer ", stranger, http.StatusNotFound},
 		{"right", right, "Bearer " + right, stranger, http.StatusOK},
-		{"small letter", right, "bearer " + right, stranger, http.StatusOK},
+		{"small letter and two spaces", right, "bearer  " + right, stranger, http.StatusOK},
 		{"another scheme", right, "Basic " + right, stranger, http.StatusUnauthorized},
 		{"wrong", right, "Bearer " + right[1:] + "0", stranger, http.StatusUnauthorized},
 		{"beginning of the right one", right, "Bearer " + right[:31], stranger, http.StatusUnauthorized},
@@ -76,25 +77,21 @@ func TestLevel(t *testing.T) {
 	if len(m) != 2 || json.Unmarshal(m[1], &want) != nil || !slices.Equal(curve, want) {
 		t.Errorf("the page has another curve: %s", m)
 	}
+	closed := math.Inf(-1)
 	for _, tt := range []struct {
 		position float64
 		top      int
 		want     float64
 	}{
 		{1023, 10, 10}, {1023, 0, 0}, {815, 10, 0}, {815, 0, -10}, {472, 10, -15}, {36, 0, -79.4}, {31, 10, -78.8},
+		{0, 10, closed}, {30, 10, closed}, {35, 0, closed},
 	} {
-		if got := level(tt.position, tt.top); got == nil {
-			t.Errorf("position %v with top %d: closed, want %v", tt.position, tt.top, tt.want)
-		} else if *got != tt.want {
-			t.Errorf("position %v with top %d: %v, want %v", tt.position, tt.top, *got, tt.want)
+		got := closed
+		if db := level(tt.position, tt.top); db != nil {
+			got = *db
 		}
-	}
-	for _, tt := range []struct {
-		position float64
-		top      int
-	}{{0, 10}, {30, 10}, {35, 0}} {
-		if got := level(tt.position, tt.top); got != nil {
-			t.Errorf("position %v with top %d: %v, want closed", tt.position, tt.top, *got)
+		if got != tt.want {
+			t.Errorf("position %v with top %d: %v, want %v", tt.position, tt.top, got, tt.want)
 		}
 	}
 }

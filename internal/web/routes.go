@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
@@ -97,24 +98,18 @@ func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
 }
 
 // now returns the console with its state and values at this moment.
-func (s *Server) now() (*source, bridge.State, []bridge.Update) {
+func (s *Server) now() (src *source, state bridge.State, values []bridge.Update) {
 	s.mu.Lock()
-	src := s.source
+	src = s.source
 	s.mu.Unlock()
-	type call struct {
-		state  bridge.State
-		values []bridge.Update
-	}
-	first := make(chan call, 1)
-	cancel := src.surface.Subscribe(func(state bridge.State, values []bridge.Update) {
-		select {
-		case first <- call{state, values}:
-		default:
-		}
+	var once sync.Once
+	first := make(chan struct{})
+	cancel := src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
+		once.Do(func() { state, values = now, all; close(first) })
 	})
 	defer cancel()
-	c := <-first
-	return src, c.state, c.values
+	<-first
+	return src, state, values
 }
 
 // ServeHTTP sets what holds for every answer.
