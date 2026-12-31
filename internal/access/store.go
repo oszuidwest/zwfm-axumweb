@@ -80,7 +80,7 @@ var (
 
 var (
 	hostPattern  = regexp.MustCompile(`^[A-Za-z0-9.-]+(:\d{1,5})?$`)
-	colorPattern = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+	colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`) // as a browser writes it
 )
 
 // Store holds the data and writes every change to its file.

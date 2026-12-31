@@ -317,7 +317,7 @@ func TestSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, bad := range []Settings{
-		{Console: "http://192.0.2.1"}, {Console: "192.0.2.1/x"}, {Console: "a b"}, {Color: "red"}, {Color: "#12345"}, {Station: strings.Repeat("x", 41)},
+		{Console: "http://192.0.2.1"}, {Console: "192.0.2.1/x"}, {Console: "a b"}, {Color: "red"}, {Color: "#12345"}, {Color: "#1F56C8"}, {Station: strings.Repeat("x", 41)},
 	} {
 		if err := s.SetSettings(&bad.Console, &bad.Station, &bad.Color); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v", bad, err)

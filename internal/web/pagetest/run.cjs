@@ -449,10 +449,12 @@ const parts = {
     await p.click("#me summary"); mock.send(status({ busy: true })); await p.waitForTimeout(200);
     check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await p.evaluate(() => document.documentElement.scrollHeight) <= 960);
     await p.shot("me-600");
-    failure = 503;
-    await p.reload(); await p.waitForTimeout(500);
-    failure = 0;
-    check("who is logged in is asked again after a failure", await p.isHidden("#me") && await p.locator("#me").waitFor({ timeout: 6000 }).then(() => true, () => false));
+    for (failure of [503, 200]) {              // 200 without a body: cut off on the way
+      await p.reload(); await p.waitForTimeout(500);
+      const hidden = await p.isHidden("#me");
+      failure = 0;
+      check("who is logged in is asked again after a failure", hidden && await p.locator("#me").waitFor({ timeout: 6000 }).then(() => true, () => false));
+    }
     failure = 401;
     await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
     check("session ended: to the login page", p.url().endsWith("/login"), p.url());
@@ -507,6 +509,9 @@ const parts = {
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
     check("refused: says so and keeps what was typed", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "not good", [await p.innerText("#message"), await p.inputValue("#console")]);
+    refuse = 200;                              // the answer is cut off on the way
+    await p.fill("#console", "192.0.2.5"); await p.click("#settings button"); await p.waitForTimeout(100);
+    check("no whole answer: says to try again and keeps what was typed", /Try again/.test(await p.innerText("#message")) && await p.inputValue("#console") === "192.0.2.5", [await p.innerText("#message"), await p.inputValue("#console")]);
     check("no errors", !p.errors.length, p.errors);
     await p.setViewportSize({ width: 390, height: 844 });
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));

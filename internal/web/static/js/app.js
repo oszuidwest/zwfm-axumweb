@@ -281,8 +281,8 @@
     const answer = await fetch("/api/me", { signal: AbortSignal.timeout(5000) }).catch(() => null);
     if (answer?.status === 401) return location.replace("/login");
     clearTimeout(whoAmI.timer);
-    if (!answer?.ok) { whoAmI.timer = setTimeout(whoAmI, 4000); return; }
-    const me = await answer.json();
+    const me = answer?.ok && await answer.json().catch(() => null);
+    if (!me) { whoAmI.timer = setTimeout(whoAmI, 4000); return; }
     state.role = me.role;
     $("me").hidden = false;
     $("me").querySelector("summary").textContent = me.name;
