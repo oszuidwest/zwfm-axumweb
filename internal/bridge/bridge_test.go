@@ -527,7 +527,6 @@ func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
 			if err := b.Sensor(1, button, 0); err == nil {
 				t.Error("still operating while a panel has no address")
 			}
-			b.outgoing()
 			b.handle(assignment(monitor1, 9), start)
 			release, err := b.nodes[0].operation(button, 0)
 			if err != nil {
