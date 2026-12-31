@@ -98,10 +98,10 @@
       store.watch(n, METER.redlight(i + 1), v => {
         state[i] = v;
         li.classList.toggle("on", Boolean(v));
-        text.textContent = " " + t(v ? "on" : "off");
+        text.textContent = v === undefined ? "" : " " + t(v ? "on" : "off");
         const live = state.some(Boolean);
         sign.classList.toggle("on", live);
-        const words = t(live ? "onAir" : "notOnAir");
+        const words = live ? t("onAir") : state.includes(undefined) ? "" : t("notOnAir");   // only when all are known
         if (spoken.textContent !== words) spoken.textContent = words;
       });
     });

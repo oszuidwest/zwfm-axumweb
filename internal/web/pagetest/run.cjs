@@ -352,6 +352,10 @@ const parts = {
     await send(set(1024, -50, 4), set(1041, 0, 4));
     await p.click('#toggles [data-n="4"]');
     check("reopened meters show silence and the light is out", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)" && await p.locator(".sign.on").count() === 0);
+    const spoken = () => p.evaluate(() => document.querySelector(".air [role=status]").textContent + [...document.querySelectorAll(".reds li")].map(e => e.lastElementChild.textContent).join(""));
+    check("red lights that the console has not sent yet are not called off", await spoken() === " off", await spoken());
+    await send(...[1042, 1043, 1044, 1045, 1046, 1047, 1048].map(o => set(o, 0, 4)));
+    check("all red lights are off: not on air", await spoken() === "Not on air" + " off".repeat(8), await spoken());
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
     check("no errors", !p.errors.length, p.errors);
