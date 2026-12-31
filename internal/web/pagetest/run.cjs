@@ -485,7 +485,7 @@ const parts = {
   async "Who else is there"(check) {
     const person = (name, operating = false, you = false) => ({ name, operating, you });
     const people = (...v) => ({ t: "people", v });
-    const touch = (o, v, n = 1) => ({ t: "touch", n, o, v });
+    const touch = (o, v, n = 1, name = "Eva") => ({ t: "touch", n, o, v, name });
     const tom = person("Tom", false, true), long = "Alexandra van der Example-Jansen";
     let reply = () => [];
     const MONITOR = { n: 2, kind: "monitor", title: "Monitor", configured: true };
@@ -494,7 +494,7 @@ const parts = {
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(80); };
     const tags = () => p.evaluate(() => [...document.querySelectorAll("[data-by]")].map(e => [e.getAttribute("aria-label") || e.className, e.dataset.by]));
     const eva = person("Eva", true), lisa = person("Lisa <b>");
-    check("alone: no list", await p.isHidden("#people") && await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
+    check("alone: no list", !await p.isVisible("#people summary") && await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
     await send(people(eva, lisa, tom), status({ busy: true }));
     check("three people, and who operates", await p.innerText("#people summary") === "3 people" && await p.innerText("#status-sub") === "Eva is operating", await p.innerText("#status-sub"));
     await p.click("#people summary");
@@ -521,11 +521,13 @@ const parts = {
     await send(status({ busy: true }), touch(1048, true));
     await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048, true));
     check("the panels are drawn again: the name is there", (await tags()).length === 1, await tags());
+    await send(people(person("Eva"), person("Lisa", true), tom), touch(1048, true, 1, "Lisa"));
+    check("somebody else takes over and presses the same button: the new name", same((await tags()).map(q => q[1]), ["Lisa"]), await tags());
+    await send(touch(1048, false), people(eva, tom));
     await send(people(person("Eva"), tom), touch(1048, false), status());
-    check("operating ends: the name goes, and nobody is named", await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
+    check("a tap just before operating ends: the bar names nobody, the button does", await p.innerText("#status-sub") === "View only" && same((await tags()).map(q => q[1]), ["Eva"]), await tags());
     await p.waitForTimeout(1100);
-    await send(touch(1048, false));
-    check("nobody operates: no empty name", same(await tags(), []), await tags());
+    check("and the name goes", same(await tags(), []), await tags());
 
     await send(people(eva, tom), status({ busy: true }));
     await p.click("#mode");
@@ -540,17 +542,18 @@ const parts = {
     await send(people(person("Eva"), { ...tom, operating: true }), status({ busy: true }));
     check("yourself in another browser: not your own name", await p.innerText("#status-sub") === "Another browser is operating", await p.innerText("#status-sub"));
 
-    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, true), touch(1081, true, 2));
+    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, true, 1, long), touch(1081, true, 2, long));
     check("a fader and a knob at the same time", same((await tags()).map(q => q[1]), [long, long]), await tags());
-    await send(touch(1040, true), touch(1055, true));
+    await send(touch(1040, true, 1, long), touch(1055, true, 1, long));
     const cut = await p.evaluate(() => [...document.querySelectorAll("[data-by]")].filter(e => {
       const own = e.getBoundingClientRect(), plate = e.closest(".plate").getBoundingClientRect(), tag = getComputedStyle(e, "::before");
-      const scale = plate.width / e.closest(".plate").offsetWidth, half = (parseFloat(tag.width) + 16) * scale / 2;
-      const middle = { left: own.left + half, right: own.right - half, "": own.left + own.width / 2 }[e.dataset.side];
-      return middle - half < plate.left || middle + half > plate.right;
-    }).map(e => e.getAttribute("aria-label") || e.className));
+      const scale = plate.width / e.closest(".plate").offsetWidth, half = parseFloat(tag.width) * scale / 2;
+      const middle = own.left + own.width / 2 + (new DOMMatrix(tag.transform).m41 + parseFloat(tag.width) / 2) * scale;
+      return half < 20 || middle - half < plate.left - 1 || middle + half > plate.right + 1;
+    }).map(e => [e.getAttribute("aria-label") || e.className, getComputedStyle(e, "::before").width, getComputedStyle(e, "::before").transform, e.style.getPropertyValue("--x")]));
     check("the names stay within their panel, also at its edges", (await tags()).length === 4 && !cut.length, [cut, await tags()]);
-    for (const width of [1024, 600, 390]) {
+    await send(me(), people(person(long, true), person("Lisa"), person("Robin van den Example", false, true)));
+    for (const width of [1024, 600, 430, 390, 360]) {
       await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
       if (!await p.isVisible("#people-list")) await p.click("#people summary");
       const list = await p.locator("#people > div").boundingBox();
@@ -560,6 +563,18 @@ const parts = {
     await mock.sockets.at(-1).close(); await p.waitForTimeout(100);
     check("connection lost: no list and no names", await p.isHidden("#people") && same(await tags(), []), await tags());
     check("no errors", !p.errors.length, p.errors);
+    await p.context().close();
+
+    const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
+    const busy = new Mock([me({ role: "operate" }), people(tom), { t: "panels", v: list }, status()], () => [people({ ...tom, operating: true }), status({ operating: true })]);
+    const q = await open("", { mock: busy, viewport: { width: 1366, height: 768 } });
+    await q.operate();
+    const places = () => q.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) button, #toggles button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
+    const alone = await places();
+    busy.send(people(person(long), person("Lisa"), { ...tom, operating: true })); await q.waitForTimeout(150);
+    const together = await places();
+    busy.send(people({ ...tom, operating: true })); await q.waitForTimeout(150);
+    check("somebody comes and goes while you operate: every button stays where it is", alone.length > 500 && together === alone && await places() === alone && !q.errors.length, q.errors);
   },
 
   async "Management page"(check) {

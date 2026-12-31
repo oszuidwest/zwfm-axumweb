@@ -259,8 +259,8 @@ func TestFirstMessages(t *testing.T) {
 	if want := (message{T: "me", Name: "Demo", Role: "manage", Station: "Radio Example", Demo: true}); b.seen[0] != want {
 		t.Errorf("first message %+v, want %+v", b.seen[0], want)
 	}
-	if !reflect.DeepEqual(b.seen[1].V, wantPanels) {
-		t.Errorf("panels %v, want %v", b.seen[1].V, wantPanels)
+	if !reflect.DeepEqual(b.seen[2].V, wantPanels) {
+		t.Errorf("panels %v, want %v", b.seen[2].V, wantPanels)
 	}
 	var order []string
 	labelled, sets := map[key]any{}, map[key]any{}
@@ -273,7 +273,7 @@ func TestFirstMessages(t *testing.T) {
 			sets[key{m.N, m.O}] = m.V
 		}
 	}
-	if got, want := slices.Compact(order), []string{"me", "panels", "label", "people", "status", "set"}; !slices.Equal(got, want) {
+	if got, want := slices.Compact(order), []string{"me", "people", "panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 	if want := map[key]any{{1, 1056}: "PFL", {2, 1024}: "CRM"}; !maps.Equal(labelled, want) {
@@ -315,8 +315,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	t.Cleanup(s.Close)
 	b := (&env{url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}).dial(t)
 	b.until("searching", func(m message) bool { return m.T == "status" && !m.Rack && m.Problem == "searching" })
-	if list, ok := b.seen[1].V.([]any); b.seen[1].T != "panels" || !ok || len(list) != 0 {
-		t.Errorf("second message %+v, want an empty list of panels", b.seen[1])
+	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
+		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
 	}
 	w.Report("not-found")
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
@@ -439,13 +439,14 @@ func TestTouches(t *testing.T) {
 	touched := func(b *browser, object uint16, held bool) {
 		t.Helper()
 		b.until(fmt.Sprintf("touch of %d, held %v", object, held), func(m message) bool {
-			return m.T == "touch" && m.N == 1 && m.O == object && m.V == held
+			return m.T == "touch" && m.N == 1 && m.O == object && m.V == held && m.Name == "Demo"
 		})
 	}
 	first.sensor(1, 1040, 1)
 	touched(second, 1040, true)
-	first.sensor(1, 1104, 500)
-	touched(second, 1104, false)
+	first.sensor(1, 1104, 500) // shows by the touch of the fader
+	first.sensor(1, 1032, 1)
+	touched(second, 1032, false)
 	touched(e.dial(t), 1040, true) // joins while the button is held
 	first.sensor(1, 1041, 1)
 	touched(second, 1041, true)
@@ -457,8 +458,10 @@ func TestTouches(t *testing.T) {
 	touched(second, 1040, false) // the program let go of it
 	third.sensor(1, 1042, 1)
 	touched(first, 1042, true)
-	if i := slices.IndexFunc(first.seen, func(m message) bool { return m.T == "touch" }); first.seen[i].O != 1042 && first.seen[i].O != 1040 {
-		t.Errorf("the operator was told about itself: %+v", first.seen[i])
+	for _, m := range slices.Concat(first.seen, second.seen) {
+		if m.T == "touch" && (m.O == 1104 || slices.Contains(first.seen, m) && m.O != 1042) {
+			t.Errorf("touch that nobody needs, or of the operator itself: %+v", m)
+		}
 	}
 }
 

@@ -24,23 +24,20 @@ Axum.Controls = class {
 
   /* Shows on el when somebody else uses one of these objects, see touch. */
   mark(el, n, ...objects) {
-    const mark = { el, held: new Set(), timer: 0 };
+    const mark = { el, held: 0, timer: 0 };
     for (const o of objects) if (o) this.marks.set(n + ":" + o, mark);
   }
   /* Somebody else holds a control or has just used it: the name stays until a second later. */
   touch(n, o, held, name) {
     const mark = this.marks.get(n + ":" + o);
     if (!mark) return;
-    if (held) mark.held.add(o); else mark.held.delete(o);
-    if (name) mark.el.dataset.by ??= name;     // with the last release somebody else may operate already
-    const own = mark.el.getBoundingClientRect(), plate = mark.el.closest(".plate").getBoundingClientRect();
-    const at = (own.left + own.width / 2 - plate.left) / plate.width;
-    mark.el.dataset.side = at < .2 ? "left" : at > .8 ? "right" : "";   // the plate cuts off what sticks out
+    if (held) mark.held = o; else if (mark.held === o) mark.held = 0;
+    mark.el.dataset.by = name;
     clearTimeout(mark.timer);
-    if (!mark.held.size) mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
+    if (!mark.held) mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
   }
   clearTouches() {
-    for (const mark of this.marks.values()) { clearTimeout(mark.timer); mark.held.clear(); delete mark.el.dataset.by; }
+    for (const mark of this.marks.values()) { clearTimeout(mark.timer); mark.held = 0; delete mark.el.dataset.by; }
   }
 
   hold(id, end) {

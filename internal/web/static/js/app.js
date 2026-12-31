@@ -14,7 +14,7 @@
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
     role: "manage",                            // of the user; the simulator has no login
-    people: [],                                // who has this page open
+    operator: undefined,                       // who operates, from the list of people
   };
   let chosen = false;                          // the user picked which panels to see
   let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
@@ -50,7 +50,7 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
-        else if (msg.t === "touch") controls.touch(msg.n, msg.o, msg.v, operator());
+        else if (msg.t === "touch") { if (live()) controls.touch(msg.n, msg.o, msg.v, msg.name); }
         else if (msg.t === "people") onPeople(msg.v);
         else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
@@ -90,23 +90,20 @@
     const text = named("notice." + code);
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
-      answer(text);
+      answer(code === "busy" ? "" : text);             // the dialog says who it is
     }
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
 
-  /* Who else has this page open, and which of them operates. */
-  const operator = () => state.people.find(p => p.operating)?.name || "";
-  /* The text with the name of whoever operates. Is that you in another browser, then it is without a name. */
-  const named = key => {
-    const other = state.people.find(p => p.operating && !p.you);
-    return other && Axum.TEXTS.en[key + ".by"] ? t(key + ".by", { name: other.name }) : t(key);
-  };
+  /* Who has this page open, and which of them operates. */
   function onPeople(list) {
-    state.people = list;
-    $("people").hidden = list.length < 2;
-    $("people").classList.toggle("operated", list.some(p => p.operating));
+    state.operator = list.find(p => p.operating);
+    if (list.length) $("people").hidden = false;
+    /* Alone: nothing to see, but the button keeps its place. Otherwise the panels would move under the hand of
+       whoever operates when somebody else comes or goes. */
+    $("people").classList.toggle("alone", list.length < 2);
+    $("people").classList.toggle("operated", Boolean(state.operator));
     $("people-count").textContent = t("people", { count: list.length });
     $("people-list").replaceChildren(...list.map(p => {
       const line = el("li", p.operating ? "operated" : "");
@@ -116,8 +113,9 @@
       return line;
     }));
     updateDialog();
-    render();
   }
+  /* A text about who operates. "Another browser" can also be your own. */
+  const named = key => t(key, { name: state.operator && !state.operator.you ? state.operator.name : t("otherBrowser") });
 
   /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
   function onMe(me) {
@@ -136,7 +134,6 @@
   function onPanels(list) {
     closeDialog();
     controls.releaseAll();
-    controls.clearTouches();
     controls.marks.clear();
     if (!store.fresh) store.expire();
     store.clearPanels();
@@ -244,14 +241,13 @@
     }
     notice("");
     answer("");
-    updateDialog();
     dialog.showModal();                        // with the focus on Cancel
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();
     if (state.waiting) return;
-    state.asked = state.waiting = true;
     answer("");
+    state.asked = state.waiting = true;
     const sent = link.send({ t: "operate", v: true, takeover: state.busy });
     if (!sent) answer(t("askOffline"));
     clearTimeout(answer.timer);
@@ -267,14 +263,13 @@
   function closeDialog() { if (dialog.open) dialog.close(); }
   function answer(text) {
     $("ask-error").textContent = text;
-    if (!text) return;
     state.asked = state.waiting = false;
     updateDialog();
   }
   function updateDialog() {
     if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
     $("ask-busy").hidden = !state.busy;
-    $("ask-busy").textContent = named("askBusy");
+    write($("ask-busy"), named("askBusy"));
     $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
     $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");
     $("ask-ok").disabled = !live();

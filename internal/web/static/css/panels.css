@@ -7,8 +7,8 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
   flex: none; position: relative; height: calc(1024px * var(--scale));
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.fbp { --width: 392; }                         /* the empty edges of the console panel are cut off */
-.crm { --width: 246; }
+.fbp { --width: 392; --cut: 50px; }                         /* the empty edges of the console panel are cut off */
+.crm { --width: 246; --cut: 0px; }
 .drawn { width: calc(1px * var(--width) * var(--scale)); }
 .plate {
   position: absolute; left: 0; top: 0; width: calc(1px * var(--width)); height: 1024px; overflow: hidden;
@@ -17,7 +17,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
   font: bold 11px/12px Arial, Helvetica, sans-serif;
 }
 .body { position: absolute; inset: 0; }
-.fbp .body { left: -50px; }
+.fbp .body { left: calc(-1 * var(--cut)); }
 .body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial) { position: absolute; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; }
 .plate .panel-head { position: absolute; z-index: 1; inset: 26px 11px auto; height: 28px; }
@@ -97,12 +97,12 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 /* Somebody else uses this now. */
 [data-by] { outline: 3px solid var(--yellow); outline-offset: 2px; }
 [data-by]::before {
-  content: attr(data-by); position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
-  max-width: 100px; padding: 0 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  content: attr(data-by); position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 50%;
+  --at: calc(var(--x) - var(--cut));           /* a name of the full width stays within the plate */
+  transform: translateX(calc(max(0px, 58px - var(--at)) - max(0px, var(--at) + 58px - 1px * var(--width)) - 50%));
+  box-sizing: border-box; max-width: 116px; padding: 0 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--yellow); color: #221a02; font-size: 14px; line-height: 22px; font-weight: 500; pointer-events: none;
 }
-[data-side="left"]::before { left: 0; transform: none; }
-[data-side="right"]::before { left: auto; right: 0; transform: none; }
 .fader.unknown .fader-cap, .dial.unknown .hand { display: none; }
 
 .dial { touch-action: none; cursor: ns-resize; }

@@ -65,7 +65,14 @@ type (
 		Busy      bool   `json:"busy"`
 		Problem   string `json:"problem"`
 	}
-	valueMessage struct { // "label", "set" or "touch"
+	touchMessage struct {
+		T    string `json:"t"`
+		N    int    `json:"n"`
+		O    uint16 `json:"o"`
+		V    bool   `json:"v"`
+		Name string `json:"name"`
+	}
+	valueMessage struct { // "label" or "set"
 		T string `json:"t"`
 		N int    `json:"n"`
 		O uint16 `json:"o"`
@@ -210,7 +217,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		me:      s.who(user),
 		meDue:   true,
 		sets:    map[key]any{},
-		touches: map[key]bool{},
+		touches: map[key]touch{},
 	}
 	if !s.join(c) {
 		return

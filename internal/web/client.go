@@ -47,7 +47,13 @@ type client struct {
 	notice    string // code for this browser only, sent once
 	statusDue bool
 	sets      map[key]any
-	touches   map[key]bool // what the operator holds (true) or has just used
+	touches   map[key]touch
+}
+
+// touch tells that somebody holds a control, or has just let go of it or used it.
+type touch struct {
+	held bool
+	name string
 }
 
 // follow subscribes to a source and forgets everything of the previous one.
@@ -133,11 +139,11 @@ func (c *client) setPeople(people []visitor) {
 	}
 }
 
-// touch tells the browser that the operator holds a control or has just used it.
-func (c *client) touch(k key, held bool) {
+// setTouch tells the browser what somebody else does with a control.
+func (c *client) setTouch(k key, t touch) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.touches[k] = held
+	c.touches[k] = t
 	c.signal()
 }
 
@@ -169,13 +175,13 @@ func (c *client) take() []any {
 		messages = append(messages, c.me)
 		c.meDue = false
 	}
+	if c.peopleDue { // before the panels: the page fits them under the bar
+		messages = append(messages, peopleMessage{"people", c.people})
+		c.peopleDue = false
+	}
 	if c.helloDue {
 		messages = append(messages, c.source.hello...)
 		c.helloDue = false
-	}
-	if c.peopleDue {
-		messages = append(messages, peopleMessage{"people", c.people})
-		c.peopleDue = false
 	}
 	if !c.known {
 		return messages
@@ -195,8 +201,8 @@ func (c *client) take() []any {
 	for k, v := range c.sets {
 		messages = append(messages, valueMessage{"set", k.panel, k.object, v})
 	}
-	for k, held := range c.touches {
-		messages = append(messages, valueMessage{"touch", k.panel, k.object, held})
+	for k, t := range c.touches {
+		messages = append(messages, touchMessage{"touch", k.panel, k.object, t.held, t.name})
 	}
 	clear(c.sets)
 	clear(c.touches)
