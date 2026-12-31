@@ -19,7 +19,7 @@ type Kind struct {
 	Objects     []mambanet.Object // numbered from mambanet.FirstObject
 }
 
-// Hidden reports whether an object never leaves the program and cannot be operated.
+// Hidden reports whether an object never goes to a browser and cannot be operated.
 // The card reader of the monitor panel holds a name and a password, which are not
 // logged either. On the meter panel these are the settings and the small meters of the
 // modules, which are not on the page.
