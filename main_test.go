@@ -8,20 +8,23 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
+	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
@@ -33,15 +36,32 @@ type browser struct {
 	seen []message // everything received so far
 }
 
-func dial(t *testing.T, address string) *browser {
+// begin starts the program for the console at the address that console returns, and
+// connects a browser. stop ends the program and waits for that.
+func begin(t *testing.T, cfg config, console func() string, db *database, log io.Writer) (b *browser, stop func()) {
 	t.Helper()
-	conn, _, err := websocket.Dial(t.Context(), "ws://"+address+"/ws", nil)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, cfg, access.NewDemo(), console, db.read, listener, slog.New(slog.NewTextHandler(log, nil)))
+	}()
+	conn, _, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/ws", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn.SetReadLimit(-1)
 	t.Cleanup(func() { conn.CloseNow() })
-	return &browser{t: t, conn: conn}
+	return &browser{t: t, conn: conn}, func() {
+		t.Helper()
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 func (b *browser) send(text string) {
@@ -74,7 +94,7 @@ func (b *browser) wait(what string, match func(message) bool) {
 
 // ownPort returns a port that the system does not give to others while it is closed
 // for a moment.
-func ownPort(n int) int { return 10000*n + os.Getpid()%10000 }
+func ownPort(n int) int { return 10000*n + os.Getpid()%2700 } // Linux gives out 32768 and up
 
 // talkback waits until the talkback of module 1 is on or off.
 func talkback(t *testing.T, console *rack.Rack, want bool) {
@@ -98,17 +118,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	}
 	defer console.Close()
 	db := &database{err: errors.New("console is off")}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	done := make(chan error, 1)
-	cfg := config{Console: console.Addr(), Password: "test", refreshEvery: 50 * time.Millisecond}
-	go func() { done <- serve(ctx, cfg, db.read, listener, slog.New(slog.DiscardHandler)) }()
-
-	b := dial(t, listener.Addr().String())
+	b, stop := begin(t, config{refreshEvery: 50 * time.Millisecond}, console.Addr, db, io.Discard)
 	b.wait("not-found", func(m message) bool { return m["problem"] == "not-found" })
 	fader := faderPanel(101, "Modules 1-4")
 	fader.Top = 10
@@ -127,7 +137,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	hold := func() {
 		t.Helper()
 		b.valueOf(1)
-		b.send(`{"t":"operate","v":true,"password":"test"}`)
+		b.send(`{"t":"operate","v":true}`)
 		b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
 		talkback(t, console, true)
 	}
@@ -136,10 +146,10 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	// Like the page: repeat what is held. The moving fader makes the bridge notice at
 	// once that the console is gone.
 	go func() {
-		for position := 1; ctx.Err() == nil; position++ {
+		for position := 1; t.Context().Err() == nil; position++ {
 			fader := fmt.Sprintf(`{"t":"sensor","n":1,"o":1104,"v":%d}`, position)
 			for _, text := range []string{`{"t":"sensor","n":1,"o":1044,"v":1}`, fader} {
-				_ = b.conn.Write(ctx, websocket.MessageText, []byte(text))
+				_ = b.conn.Write(t.Context(), websocket.MessageText, []byte(text))
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -162,12 +172,9 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	}
 	hold()
 
-	begin := time.Now()
+	stopping := time.Now()
 	stop()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
-	if d := time.Since(begin); d > closeTimeout {
+	if d := time.Since(stopping); d > closeTimeout {
 		t.Errorf("stopping took %v", d)
 	}
 	talkback(t, console, false)
@@ -242,18 +249,9 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer console.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	var log bytes.Buffer // read only after serve has ended
+	var log bytes.Buffer // read only after stop
 	db := &database{}
-	done := make(chan error, 1)
-	cfg := config{Console: console.Addr(), Password: "test", localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}
-	go func() { done <- serve(ctx, cfg, db.read, listener, slog.New(slog.NewTextHandler(&log, nil))) }()
-	b := dial(t, listener.Addr().String())
+	b, stop := begin(t, config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}, console.Addr, db, &log)
 	want := []string{""} // no panels at first
 	check := func(step string) {
 		t.Helper()
@@ -286,7 +284,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	quiet := func(step string) {
 		t.Helper()
 		db.readOften(t)
-		b.send(`{"t":"operate","v":true,"password":"test"}`)
+		b.send(`{"t":"operate","v":true}`)
 		b.wait(step, func(m message) bool { return m["operating"] == true })
 		b.send(`{"t":"operate","v":false}`)
 		b.wait(step, func(m message) bool { return m["operating"] == false })
@@ -302,7 +300,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	quiet("error")
 
 	// A change while someone holds the talkback button of module 1.
-	b.send(`{"t":"operate","v":true,"password":"test"}`)
+	b.send(`{"t":"operate","v":true}`)
 	b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
 	talkback(t, console, true)
 	db.set(nil, faderPanel(101, "New")) // B is missing at this moment
@@ -313,9 +311,6 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	check("change while operating")
 
 	stop()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
 	if strings.Contains(log.String(), "is not free") {
 		t.Error("connected again before the old connection was closed")
 	}
@@ -324,22 +319,59 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	}
 }
 
+// A manager fills in the address of the console, and later another one.
+func TestAddressChanges(t *testing.T) {
+	t.Parallel()
+	var consoles []*rack.Rack
+	for range 2 {
+		console, err := rack.Start(context.Background(), rack.Options{Panels: rack.Panels(1, false, false), RequestHold: time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(console.Close)
+		consoles = append(consoles, console)
+	}
+	db := &database{}
+	db.set(nil, faderPanel(101, "A"))
+	var address atomic.Pointer[string]
+	address.Store(new(""))
+	b, stop := begin(t, config{localPort: ownPort(3), refreshEvery: time.Minute}, func() string { return *address.Load() }, db, io.Discard)
+	b.wait("no address yet", func(m message) bool { return m["problem"] == "no-address-set" })
+	for i, console := range consoles {
+		address.Store(new(console.Addr()))
+		if i > 0 {
+			b.wait("the reason", func(m message) bool { return m["t"] == "notice" && m["v"] == "changed" })
+			talkback(t, consoles[i-1], false)
+		}
+		b.valueOf(1)
+		b.send(`{"t":"operate","v":true}`)
+		b.send(`{"t":"sensor","n":1,"o":1044,"v":1}`)
+		talkback(t, console, true)
+	}
+	stop()
+	talkback(t, consoles[1], false)
+}
+
 func TestLoadConfig(t *testing.T) {
-	tests := []struct{ name, content, want string }{
-		{"complete", `{"console":"192.0.2.10","listen":"127.0.0.1:1","password":"x"}`, ""},
-		{"only the console", `{"console":"192.0.2.10"}`, ""},
-		{"no console", `{"password":"x"}`, "address of the console"},
-		{"typo", `{"console":"192.0.2.10","pasword":"x"}`, "pasword"},
+	t.Parallel()
+	tests := []struct{ name, change, value, want string }{
+		{"complete", "", "", ""},
+		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", ""},
+		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
+		{"no secret", "AXUMWEB_CLIENT_SECRET", "", "set AXUMWEB_CLIENT_SECRET"},
+		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
+		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.json")
-			if err := os.WriteFile(path, []byte(tt.content), 0o600); err != nil {
-				t.Fatal(err)
+			t.Parallel()
+			env := map[string]string{
+				"AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id", "AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": entra.Tenant,
 			}
-			cfg, err := loadConfig(path)
+			env[tt.change] = tt.value
+			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.Listen == "" {
+				if err != nil || cfg.listen != defaultListen || cfg.data != defaultData || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

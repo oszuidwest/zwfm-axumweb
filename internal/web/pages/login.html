@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="en"{{if .Color}} style="--brand: {{.Color}}"{{end}}>
+{{template "head.html"}}
+<body class="login">
+<main class="card">
+  <p class="station" translate="no">{{.Station}}</p>
+  <h1 data-t="pageTitle"></h1>
+  {{if .Problem}}<p class="error" role="alert" data-t="login.{{.Problem}}"></p>{{end}}
+  <a class="primary" href="/login/start" data-t="loginButton"></a>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

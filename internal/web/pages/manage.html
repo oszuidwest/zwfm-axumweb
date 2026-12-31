@@ -1,0 +1,71 @@
+{{- $stamp := "2006-01-02T15:04:05Z07:00" -}}
+<!doctype html>
+<html lang="en">
+{{template "head.html"}}
+<body class="manage">
+<header class="bar">
+  <h1 data-t="manage"></h1>
+  {{if .Problem}}<p class="error" role="alert" data-t="manage.{{.Problem}}"></p>{{else}}<p class="saved" role="status" data-t="saved"></p>{{end}}
+  <a href="/" data-t="back"></a>
+</header>
+<!-- Every form holds one value and sends it to its own address. The id of a form is the
+     end of that address: the program sends the browser back to it after the change, and
+     the tabindex lets the browser put the focus there. -->
+<main>
+  <section class="card">
+    <h2 data-t="settings"></h2>
+    {{if not .Demo}}
+    <form method="post" action="/manage/settings/console" id="settings/console" tabindex="-1" autocomplete="off">
+      <label for="console" data-t="consoleAddress"></label>
+      <input id="console" name="value" value="{{.Data.Settings.Console}}" pattern="[A-Za-z0-9.\-]+(:[0-9]{1,5})?" spellcheck="false" autocapitalize="off" aria-describedby="console-hint">
+      <button class="primary" data-t="save"></button>
+      <p class="hint" id="console-hint" data-t="consoleHint"></p>
+    </form>
+    {{end}}
+    <form method="post" action="/manage/settings/station" id="settings/station" tabindex="-1" autocomplete="off">
+      <label for="station" data-t="station"></label>
+      <input id="station" name="value" value="{{.Data.Settings.Station}}" maxlength="40">
+      <button class="primary" data-t="save"></button>
+    </form>
+    <form method="post" action="/manage/settings/color" id="settings/color" tabindex="-1" autocomplete="off">
+      <label for="color" data-t="color"></label>
+      <input type="color" id="color" name="value" value="{{or .Data.Settings.Color "#cfd1d4"}}">
+      <button class="primary" data-t="save"></button>
+    </form>
+  </section>
+  <section class="card">
+    <h2 data-t="users"></h2>
+    <p class="hint" data-t="usersHint"></p>
+    <ul class="people">
+      {{range .Data.Users}}
+      <li>
+        <p>
+          <strong translate="no">{{.Name}}</strong>
+          <small translate="no">{{.Email}}</small>
+          <small><span data-t="lastLogin"></span> <time datetime="{{.LastLogin.Format $stamp}}"></time></small>
+        </p>
+        {{if .Fixed}}<em data-t="fixed"></em>{{else}}
+        {{if .Blocked}}<em class="warn" data-t="blocked"></em>{{end}}
+        <form method="post" action="/manage/people/{{.ID}}/role" id="people/{{.ID}}/role" tabindex="-1" role="group" aria-label="{{.Name}}">
+          {{$role := .Role}}{{range $.Roles}}<button name="value" value="{{.}}" aria-pressed="{{eq . $role}}" data-t="role.{{.}}"></button>{{end}}
+        </form>
+        <form method="post" action="/manage/people/{{.ID}}/blocked" id="people/{{.ID}}/blocked" tabindex="-1" aria-label="{{.Name}}">
+          <button name="value" value="{{not .Blocked}}" data-t="{{if .Blocked}}unblock{{else}}block{{end}}"></button>
+        </form>
+        {{end}}
+      </li>
+      {{end}}
+    </ul>
+  </section>
+  <section class="card">
+    <h2 data-t="logins"></h2>
+    <ol class="logins">
+      {{range .Data.Logins}}
+      <li><time datetime="{{.Time.Format $stamp}}"></time><span title="{{.Email}}" translate="no">{{.Name}}</span></li>
+      {{end}}
+    </ol>
+  </section>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

@@ -9,8 +9,6 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
-const demoPassword = "demo"
-
 // startDemo starts a simulated console and returns how to read its panels. It
 // must outlive the connection with it, so it does not stop with ctx of the program.
 func startDemo() (*rack.Rack, readPanels, error) {

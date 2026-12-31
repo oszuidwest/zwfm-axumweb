@@ -13,6 +13,7 @@
     asked: false,                              // the user wants to operate
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
+    role: "manage",                            // of the user; the simulator has no login
   };
   let chosen = false;                          // the user picked which panels to see
   let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
@@ -31,6 +32,7 @@
     refused() {
       notice(!state.open ? t("refusedOffline")
         : !state.rack ? t("refusedConsole")
+        : state.role === "watch" ? t("notice.no-right")
         : t("refusedView"), 3000);
     },
   });
@@ -47,6 +49,7 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
+        else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
         else if (msg.t === "label") store.setLabel(msg.n, msg.o, msg.v);
       }
@@ -67,7 +70,7 @@
     const was = operating(), hadRack = state.rack;
     if (msg.rack && !hadRack) state.lostAt = null;
     if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); }
-    Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? Axum.sentence("problem", msg.problem) : "" });
+    Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? t("problem." + msg.problem) : "" });
     /* Why it ended comes as a notice, before or after this status. */
     if (was && !operating()) endOperating(t(msg.rack ? "endedOther" : "endedConsole"));
     if (state.waiting && state.granted) { state.waiting = false; state.lastSensor = Date.now(); notice(""); closeDialog(); }
@@ -77,20 +80,33 @@
   }
 
   /* Why operating was refused or has ended. */
-  const REFUSALS = new Set(["no-password", "wrong-password", "too-soon", "busy", "no-console"]);
+  const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
-    const text = Axum.sentence("notice", code);
+    const text = t("notice." + code);
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
       answer(text);
-      if (code === "busy") $("ask-ok").focus();
     }
-    else if (["idle", "taken-over", "changed"].includes(code)) endOperating(text);
+    else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
 
-  /* Can also arrive later with other panels. Numbers may then mean something else, so all values expire. */
+  /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
+  function onMe(me) {
+    state.role = me.role;
+    $("me").hidden = false;
+    $("me").querySelector("summary").textContent = me.name;
+    $("to-manage").hidden = me.role !== "manage";
+    if (me.role !== "manage") new BroadcastChannel("axumweb").postMessage("no manager");   // closes a management page in another tab
+    $("logout").hidden = me.demo;
+    $("title").textContent = me.station || "Axum";
+    document.documentElement.style.setProperty("--brand", me.color);   // only next to the name of the station
+  }
+
+  /* It can arrive later with other panels, even of another console. Numbers may then
+     mean something else, so all values expire. */
   function onPanels(list) {
+    closeDialog();
     controls.releaseAll();
     if (!store.fresh) store.expire();
     store.clearPanels();
@@ -181,7 +197,7 @@
   });
 
   /* ---------- Operating on and off ---------- */
-  const dialog = $("ask"), password = $("password");
+  const dialog = $("ask");
 
   function endOperating(reason) {
     controls.releaseAll();
@@ -199,15 +215,14 @@
     notice("");
     answer("");
     updateDialog();
-    dialog.showModal();
-    password.focus();
+    dialog.showModal();                        // with the focus on Cancel
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();
     if (state.waiting) return;
     state.asked = state.waiting = true;
     answer("");
-    const sent = link.send({ t: "operate", v: true, password: password.value, takeover: state.busy });
+    const sent = link.send({ t: "operate", v: true, takeover: state.busy });
     if (!sent) answer(t("askOffline"));
     clearTimeout(answer.timer);
     answer.timer = setTimeout(() => { if (state.waiting) { link.send({ t: "operate", v: false }); answer(t("askSilent")); } }, 5000);
@@ -215,7 +230,6 @@
   };
   $("ask-cancel").onclick = () => closeDialog();
   dialog.addEventListener("close", () => {
-    password.value = "";
     /* Cancelled while the request was under way: hand back at once. */
     if (state.waiting) { state.waiting = state.asked = false; link.send({ t: "operate", v: false }); }
     render();
@@ -226,9 +240,9 @@
     if (!text) return;
     state.asked = state.waiting = false;
     updateDialog();
-    password.select();
   }
   function updateDialog() {
+    if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
     $("ask-busy").hidden = !state.busy;
     $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
     $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");
@@ -263,6 +277,7 @@
       : state.problem || (state.busy ? t("otherOperates") : t("viewOnly")));
     $("empty").hidden = !state.open || panels.length > 0;
     write($("empty"), state.problem || t("problem.searching"));
+    $("mode").hidden = state.role === "watch";
     $("mode").disabled = !live() || !panels.length;
     $("mode").setAttribute("aria-checked", String(on));
     write($("mode-text"), t(on ? "modeOn" : "modeOff"));
@@ -271,6 +286,7 @@
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
 
   /* ---------- Start ---------- */
+  new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row
   const query = new URLSearchParams(location.search);
   let link;
   if (query.has("demo")) {

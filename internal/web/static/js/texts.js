@@ -31,6 +31,7 @@ Axum.TEXTS = {
 
     /* Codes from the program, see "problem" and "notice" in the protocol. */
     "problem.searching": "Looking for panels on the Axum",
+    "problem.no-address-set": "The address of the console has not been filled in yet. A manager does that under Manage.",
     "problem.not-found": "The Axum or its database cannot be reached. The program keeps trying.",
     "problem.no-panels": "No software panels have been set up on the Axum.",
     "problem.no-connection": "The panels are known, but there is no contact with the console.",
@@ -38,13 +39,11 @@ Axum.TEXTS = {
     "problem.loading": "The console is loading the panels.",
     "problem.other-program": "Another program is using these panels.",
     "problem.unknown": "There is a problem with the console. See the log of the program.",
-    "notice.no-password": "No password has been set in the program, so nobody can operate.",
-    "notice.wrong-password": "The password is not correct.",
-    "notice.too-soon": "Too soon after a wrong password. Wait a moment and try again.",
     "notice.busy": "Another browser is operating.",
     "notice.taken-over": "Another browser has taken over. Operating is off.",
     "notice.idle": "Operating has ended: nothing was used for 2 minutes.",
     "notice.changed": "Operating has ended: the panels on the console have changed.",
+    "notice.no-right": "You may watch, but not operate. Ask a manager.",
     "notice.no-console": "There is no contact with the console, so nobody can operate now.",
     "notice.unknown": "Operating was refused. See the log of the program.",
 
@@ -52,7 +51,6 @@ Axum.TEXTS = {
     askTitle: "Switch on operating",
     askText: "The console may be on air. Everything you touch here works at once.",
     askBusy: "Another browser is operating now. If you take over, operating stops there.",
-    password: "Password",
     cancel: "Cancel",
     askOk: "Switch on operating",
     askTakeover: "Take over",
@@ -83,12 +81,41 @@ Axum.TEXTS = {
     redLight: "Red light",
     levelMeter: "Level meter {nr} {names}",
     demoText: "Simulated console. No real console is connected.",
-    demoPassword: "Password for operating:",
     demoShow: "Play a broadcast",
     demoShowStop: "Stop playing",
     demoDrop: "Connection away for 5 seconds",
     demoRack: "Console away for 5 seconds",
     demoBusy: "Another browser takes over",
+
+    /* Login and management. */
+    loginButton: "Log in with Microsoft",
+    "login.expired": "That took too long. Log in again.",
+    "login.denied": "The login was cancelled.",
+    "login.blocked": "Your account is blocked. Ask a manager.",
+    "login.unknown": "The login failed. The reason is in the log of the program.",
+    logout: "Log out",
+    manage: "Manage",
+    back: "Back to the console",
+    settings: "Settings",
+    consoleAddress: "Address of the console",
+    consoleHint: "IP address or name. Operating stops when this changes.",
+    station: "Name of the station",
+    color: "Color of the station",
+    save: "Save",
+    saved: "Saved.",
+    "manage.invalid": "This value is not valid. Nothing was changed.",
+    "manage.unknown": "This may not have been saved. Try again; the reason is in the log of the program.",
+    users: "People",
+    usersHint: "Everybody in your organization who logs in may watch and then appears here.",
+    "role.watch": "watch",
+    "role.operate": "operate",
+    "role.manage": "manage",
+    lastLogin: "Last login",
+    blocked: "Blocked",
+    block: "Block",
+    unblock: "Unblock",
+    fixed: "First manager",
+    logins: "Login history",
   },
   nl: {
     pageTitle: "Axum mengtafel",
@@ -119,6 +146,7 @@ Axum.TEXTS = {
 
     /* Codes from the program, see "problem" and "notice" in the protocol. */
     "problem.searching": "Zoekt panelen op de Axum",
+    "problem.no-address-set": "Het adres van de mengtafel is nog niet ingevuld. Een beheerder doet dat bij Beheer.",
     "problem.not-found": "De Axum of de database is niet bereikbaar. Het programma blijft het proberen.",
     "problem.no-panels": "Op de Axum zijn geen softwarepanelen ingesteld.",
     "problem.no-connection": "De panelen zijn bekend, maar er is geen contact met de mengtafel.",
@@ -126,13 +154,11 @@ Axum.TEXTS = {
     "problem.loading": "De mengtafel laadt de panelen.",
     "problem.other-program": "Een ander programma gebruikt deze panelen.",
     "problem.unknown": "Er is een probleem met de mengtafel. Kijk in het log van het programma.",
-    "notice.no-password": "Er is in het programma geen wachtwoord ingesteld. Daarom kan niemand bedienen.",
-    "notice.wrong-password": "Het wachtwoord klopt niet.",
-    "notice.too-soon": "Te snel na een fout wachtwoord. Wacht even en probeer het opnieuw.",
     "notice.busy": "Een andere browser bedient.",
     "notice.taken-over": "Een andere browser heeft de bediening overgenomen. Bediening staat uit.",
     "notice.idle": "Bediening is gestopt: 2 minuten niets gebruikt.",
     "notice.changed": "Bediening is gestopt: de panelen op de Axum zijn veranderd.",
+    "notice.no-right": "Je mag kijken, maar niet bedienen. Vraag het een beheerder.",
     "notice.no-console": "Er is geen contact met de mengtafel. Daarom kan nu niemand bedienen.",
     "notice.unknown": "Bediening is geweigerd. Kijk in het log van het programma.",
 
@@ -140,7 +166,6 @@ Axum.TEXTS = {
     askTitle: "Bediening aanzetten",
     askText: "De mengtafel kan op zender zijn. Alles wat je hier aanraakt, werkt direct.",
     askBusy: "Een andere browser bedient nu. Neem je over, dan stopt de bediening daar.",
-    password: "Wachtwoord",
     cancel: "Annuleren",
     askOk: "Bediening aanzetten",
     askTakeover: "Bediening overnemen",
@@ -171,21 +196,52 @@ Axum.TEXTS = {
     redLight: "Rood licht",
     levelMeter: "Niveaumeter {nr} {names}",
     demoText: "Gesimuleerde mengtafel. Er is geen echte tafel verbonden.",
-    demoPassword: "Wachtwoord om te bedienen:",
     demoShow: "Uitzending naspelen",
     demoShowStop: "Stop met naspelen",
     demoDrop: "Verbinding 5 seconden weg",
     demoRack: "Mengtafel 5 seconden weg",
     demoBusy: "Andere browser neemt over",
+
+    /* Login and management. */
+    loginButton: "Inloggen met Microsoft",
+    "login.expired": "Dat duurde te lang. Log opnieuw in.",
+    "login.denied": "Het inloggen is afgebroken.",
+    "login.blocked": "Je account is geblokkeerd. Vraag het een beheerder.",
+    "login.unknown": "Het inloggen is mislukt. De reden staat in het log van het programma.",
+    logout: "Uitloggen",
+    manage: "Beheer",
+    back: "Terug naar de tafel",
+    settings: "Instellingen",
+    consoleAddress: "Adres van de mengtafel",
+    consoleHint: "IP-adres of naam. Bediening stopt als je dit verandert.",
+    station: "Naam van het station",
+    color: "Kleur van het station",
+    save: "Opslaan",
+    saved: "Opgeslagen.",
+    "manage.invalid": "Deze waarde klopt niet. Er is niets veranderd.",
+    "manage.unknown": "Misschien niet opgeslagen. Probeer het opnieuw; de reden staat in het log van het programma.",
+    users: "Mensen",
+    usersHint: "Iedereen van je organisatie die inlogt, mag kijken en komt dan in deze lijst.",
+    "role.watch": "kijken",
+    "role.operate": "bedienen",
+    "role.manage": "beheren",
+    lastLogin: "Laatst ingelogd",
+    blocked: "Geblokkeerd",
+    block: "Blokkeren",
+    unblock: "Deblokkeren",
+    fixed: "Eerste beheerder",
+    logins: "Wie logde in",
   },
 };
 
 /* First browser language we have; English otherwise. */
 Axum.language = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2).toLowerCase()).find(l => l in Axum.TEXTS) || "en";
-Axum.t = (key, values = {}) => Axum.TEXTS[Axum.language][key].replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
-
-/* Sentence for a code of the program; kind is "problem" or "notice". */
-Axum.sentence = (kind, code) => Axum.t(`${kind}.${code}` in Axum.TEXTS.en ? `${kind}.${code}` : `${kind}.unknown`);
+/* A key like "notice.busy" is the sentence for a code of the program. A code that the page does not know gets
+   the general sentence of its kind. */
+Axum.t = (key, values = {}) => {
+  const texts = Axum.TEXTS[Axum.language];
+  return (texts[key] ?? texts[key.replace(/\..*/, ".unknown")]).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+};
 
 document.documentElement.lang = Axum.language;
 document.title = Axum.t("pageTitle");

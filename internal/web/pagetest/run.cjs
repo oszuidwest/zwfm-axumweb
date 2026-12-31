@@ -1,12 +1,14 @@
-/* Checks the page in a real browser, on simulated data and on a mock of the program.
-   Needs Playwright with its Chromium, which stays outside this project:
+/* Checks the pages in a real browser: the console page on simulated data and on a mock of the
+   program, the management page on the program itself with its demo. Needs Go, and Playwright
+   with its Chromium, which stays outside this project:
 
      NODE_PATH=/path/to/node_modules node internal/web/pagetest/run.cjs
 
    SHOTS=/some/folder also saves screenshots there. The script serves the static folder
    itself on a free port of 127.0.0.1. The parts are independent and run side by side. */
 "use strict";
-const fs = require("fs"), http = require("http"), path = require("path");
+const fs = require("fs"), http = require("http"), os = require("os"), path = require("path");
+const { execFileSync, spawn } = require("child_process");
 const { chromium } = require("playwright");
 
 const ROOT = path.join(__dirname, "../static");
@@ -29,9 +31,22 @@ function withoutRepeats(sensors) {
   });
 }
 
-let browser, address;
+let browser, address, program;
 
-async function open(query = "?demo", { mock, clock, ...options } = {}) {
+/* Builds the program and starts its demo on a free port. */
+async function startProgram() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "axumweb-")), file = path.join(folder, "axumweb.exe");
+  execFileSync("go", ["build", "-o", file, "."], { cwd: path.join(__dirname, "../../.."), stdio: "inherit" });
+  const child = spawn(file, ["-demo"], { env: { ...process.env, AXUMWEB_LISTEN: "127.0.0.1:0" }, stdio: ["ignore", "ignore", "pipe"] });
+  let log = "";
+  const address = await new Promise((done, fail) => {
+    child.stderr.on("data", text => { log += text; const found = /listen=(\S+)/.exec(log); if (found) done(`http://${found[1]}/`); });
+    child.on("exit", () => fail(new Error("the program stopped: " + log)));
+  });
+  return { address, stop() { child.kill(); fs.rmSync(folder, { recursive: true, force: true }); } };
+}
+
+async function open(query = "?demo", { mock, clock, base = address, ...options } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", ...options });
   const p = await ctx.newPage();
   p.errors = []; p.hosts = new Set();
@@ -39,7 +54,7 @@ async function open(query = "?demo", { mock, clock, ...options } = {}) {
   p.on("request", r => p.hosts.add(new URL(r.url()).host));
   if (mock) await mock.attach(p);
   if (clock) await p.clock.install();
-  await p.goto(address + query);
+  await p.goto(base + query);
   await p.waitForTimeout(800);
   p.sensors = () => p.evaluate(() => Axum.sim.log.filter(m => m.t === "sensor").map(m => [m.n, m.o, m.v]));
   p.sent = async () => withoutRepeats(await p.sensors());
@@ -47,7 +62,7 @@ async function open(query = "?demo", { mock, clock, ...options } = {}) {
   p.mode = () => p.evaluate(() => document.body.dataset.mode + "/" + document.body.dataset.conn);
   p.at = async selector => { const r = await p.locator(selector).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   p.press = async selector => { await p.mouse.move(...await p.at(selector)); await p.mouse.down(); };
-  p.operate = async (word = "demo") => { await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(250); };
+  p.operate = async () => { await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(250); };
   p.fader = i => p.evaluate(i => +document.querySelectorAll(".fader")[i].getAttribute("aria-valuenow"), i);
   p.shot = name => SHOTS && p.screenshot({ path: path.join(SHOTS, name + ".png") });
   return p;
@@ -76,6 +91,7 @@ class Mock {
 }
 const status = (over = {}) => ({ t: "status", rack: true, operating: false, busy: false, problem: "", ...over });
 const notice = v => ({ t: "notice", v });
+const me = (over = {}) => ({ t: "me", name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false, ...over });
 const set = (o, v, n = 1) => ({ t: "set", n, o, v });
 const label = (o, v, n = 1) => ({ t: "label", n, o, v });
 const FADERS = { n: 1, kind: "fader", title: "Modules 1-4", configured: true, top: 0 };
@@ -93,12 +109,13 @@ const parts = {
     check("fader stays where it is", await p.fader(0) === before);
     check("the page explains why", /only viewing/.test(await p.innerText("#notice")));
 
-    await p.operate("wrong");
-    check("wrong password: message, still view-only", /not correct/.test(await p.innerText("#ask-error")) && await p.mode() === "view/ok");
-    await p.shot("1440-password");
-    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
-    check("right password: operating", await p.mode() === "operate/ok");
-    check("password is gone from the field", await p.inputValue("#password") === "");
+    await p.click("#mode");
+    check("asks first, and says that it is live", await p.isVisible("#ask") && /on air/.test(await p.innerText("#ask")) && await p.mode() === "view/ok");
+    await p.shot("1440-ask");
+    await p.click("#ask-cancel");
+    check("cancelled: still view-only", await p.isHidden("#ask") && await p.mode() === "view/ok" && !await p.evaluate(() => Axum.sim.log.some(m => m.t === "operate" && m.v)));
+    await p.operate();
+    check("confirmed: operating", await p.mode() === "operate/ok");
     await p.shot("1440-operating");
   },
 
@@ -226,8 +243,9 @@ const parts = {
     await p.operate(); await p.evaluate(() => Axum.sim.takenOver()); await p.waitForTimeout(80);
     check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
+    check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
-    await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.waitForTimeout(250);
+    await p.click("#ask-ok"); await p.waitForTimeout(250);
     check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
     await p.click("#mode"); await p.waitForTimeout(80);
     check("switched off by the user: no message", await p.mode() === "view/ok" && await p.isHidden("#notice"));
@@ -236,7 +254,7 @@ const parts = {
 
   async "Two minutes without use"(check) {
     const p = await open("?demo", { clock: true });
-    await p.clock.runFor(1000); await p.click("#mode"); await p.fill("#password", "demo"); await p.click("#ask-ok"); await p.clock.runFor(300);
+    await p.clock.runFor(1000); await p.click("#mode"); await p.click("#ask-ok"); await p.clock.runFor(300);
     for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
       await p.press(selector);
       await p.clock.runFor(180000);
@@ -285,18 +303,18 @@ const parts = {
 
   async "WebSocket"(check) {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, label(1056, "PFL"), status(), set(1104, 512)],
-      msg => !msg.v ? [status()] : msg.password !== "x" ? [status(), notice("wrong-password")] : [status({ operating: true })]);
+      msg => [status({ operating: msg.v })]);
     const p = await open("", { mock }), { got, sockets } = mock;
     check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
     check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
-    await p.operate("x"); got.length = 0;
+    await p.operate(); got.length = 0;
     await p.press('button[aria-label="PFL, strip 1"]'); await p.waitForTimeout(50);
     check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
     await sockets.at(-1).close(); await p.waitForTimeout(100);
     check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
     await p.mouse.up(); await p.waitForTimeout(1200);
     check("new socket, view-only, nothing sent afterwards", sockets.length === 2 && await p.mode() === "view/ok" && same(mock.sent(), [[1, 1056, 1]]), [sockets.length, got]);
-    await p.operate("x"); await p.press(".fader");
+    await p.operate(); await p.press(".fader");
     await p.waitForTimeout(7000);
     check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
     mock.silent = true; await p.waitForTimeout(6800);
@@ -336,7 +354,7 @@ const parts = {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 500), set(1064, 1), set(1072, 1), set(1084, 1), label(1084, "Air")], msg => reply(msg));
     const p = await open("", { mock });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(60); };
-    const ask = async word => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.fill("#password", word); await p.click("#ask-ok"); await p.waitForTimeout(80); };
+    const ask = async () => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(80); };
     const lamp = i => p.evaluate(i => { const e = document.querySelectorAll(".led")[i]; return { text: e.nextSibling.textContent, on: e.classList.contains("on"), color: getComputedStyle(e).backgroundColor }; }, i);
     const [first, second, fourth] = [await lamp(0), await lamp(1), await lamp(3)];
     check("lamp without a label is blank but lights up", first.text === "" && first.on, first);
@@ -344,28 +362,28 @@ const parts = {
     check("button without a colour from the console: red, as in the original", await p.evaluate(() => document.querySelector('button[aria-label="Button 7, strip 1"]').dataset.color) === "2");
 
     reply = () => [status()];
-    await ask("x");
+    await ask();
     check("a status without operating is no refusal", await p.innerText("#ask-error") === "" && await p.innerText("#ask-ok") === "Waiting…");
-    for (const [code, words] of [["wrong-password", /not correct/], ["too-soon", /Too soon/], ["no-password", /No password has been set/], ["no-console", /nobody can operate now/], ["brand-new", /was refused/]]) {
+    for (const [code, words] of [["no-console", /nobody can operate now/], ["brand-new", /was refused/]]) {
       await send(notice(code));
       check(`refusal ${code}: its own sentence`, words.test(await p.innerText("#ask-error")), await p.innerText("#ask-error"));
-      if (code !== "brand-new") await ask("x");
+      if (code !== "brand-new") await ask();
     }
     reply = msg => msg.takeover ? [status({ operating: true })] : [notice("busy")];
-    await ask("x");
-    check("refusal busy: offers to take over, password stays", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.inputValue("#password") === "x" && await p.evaluate(() => document.activeElement.id) === "ask-ok");
+    await ask();
+    check("refusal busy: offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     await p.click("#ask-ok"); await p.waitForTimeout(80);
     check("taken over: operating", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
     await send(notice("taken-over")); await send(status({ busy: true }));
     check("notice before status: the reason stays", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     reply = msg => msg.v ? [status({ operating: true })] : [status()];
-    for (const [code, words] of [["idle", /nothing was used for 2 minutes/], ["changed", /panels on the console have changed/]]) {
-      await ask("x"); await send(status());
+    for (const [code, words] of [["idle", /nothing was used for 2 minutes/], ["changed", /panels on the console have changed/], ["no-right", /not operate/]]) {
+      await ask(); await send(status());
       check(`status before notice ${code}: first only that it ended`, await p.innerText("#notice-text") === "Operating has ended.", await p.innerText("#notice"));
       await send(notice(code));
       check(`then the reason ${code}`, words.test(await p.innerText("#notice")), await p.innerText("#notice"));
     }
-    await ask("x"); mock.got.length = 0;
+    await ask(); mock.got.length = 0;
     reply = () => [status({ rack: false, problem: "no-connection" })];
     await send(status({ rack: false, operating: true, problem: "no-connection" }));
     check("console lost while the program still counts us as operator: the page hands back", await p.mode() === "view/lost" && mock.got.some(msg => msg.t === "operate" && msg.v === false), mock.got);
@@ -411,6 +429,104 @@ const parts = {
       }).map(e => e.textContent));
       check("button texts stay on the flat middle of the button", !wide.length, wide);
     }
+  },
+
+  async "Who is looking"(check) {
+    const mock = new Mock([me(), { t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
+    const attach = async p => {
+      await mock.attach(p);
+      await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
+    };
+    const p = await open("", { mock: { attach }, viewport: { width: 900, height: 960 } });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(200); };
+    const fits = height => p.evaluate(height => document.documentElement.scrollHeight <= height, height);
+    check("may only watch: no switch, no way to the management page", await p.isHidden("#mode") && await p.isHidden("#to-manage") && await p.innerText("#title") === "Radio Example");
+    await p.press('button[aria-label="PFL, strip 1"], .sw'); await p.mouse.up();
+    check("a button explains who can help, and sends nothing", /Ask a manager/.test(await p.innerText("#notice")) && !mock.sent().length, await p.innerText("#notice"));
+    await send(me({ role: "operate" }));
+    check("a new role shows without loading the page again", await p.isVisible("#mode") && await p.isHidden("#to-manage"));
+    await send(me({ role: "manage" }));
+    check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage");
+    check("the panel buttons fit beside a long name", await p.evaluate(() => { const nav = document.getElementById("toggles"); return nav.scrollWidth <= nav.clientWidth; }));
+    await p.click("#mode");
+    await send({ t: "panels", v: [FADERS] }, status(), me({ role: "manage", station: "Radio Two", color: "#008800" }));
+    check("another console: the question closes and the name and colour follow", await p.isHidden("#ask") && await p.innerText("#title") === "Radio Two" && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "#008800");
+    await send(me({ role: "manage", color: "", demo: true }));
+    await p.click("#me summary");
+    check("the demo has no login: nothing to log out of, and no colour", await p.isHidden("#logout") && await p.isVisible("#to-manage") && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "");
+
+    mock.first[0] = me({ name: "Robin" });
+    await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
+    check("the panels fit under the bar with the name", await fits(844));
+    await send(me({ role: "manage" }));
+    check("a longer name and the switch later: the panels fit again", await fits(844) && await p.isVisible("#mode") && await p.innerText("#me summary") === "Robin van den Example");
+    await p.click("#me summary");
+    const menu = await p.locator(".me-menu").boundingBox();
+    check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
+    await p.shot("me-390");
+    mock.first[0] = me({ name: "Robin Jansen", role: "manage", station: "Radio Example" });
+    await p.setViewportSize({ width: 600, height: 960 }); await p.reload(); await p.waitForTimeout(500);
+    await p.click("#me summary"); await send(status({ busy: true }));
+    check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await fits(960));
+    await p.shot("me-600");
+    await mock.sockets.at(-1).close({ code: 4401 }); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
+    check("not logged in any more: to the login page", p.url().endsWith("/login"), p.url());
+    check("no errors", !p.errors.length, p.errors);
+  },
+
+  async "Management page"(check) {
+    const p = await open("manage", { base: program.address, locale: "nl-NL" });
+    const posts = [];
+    p.on("request", r => { if (r.method() === "POST") posts.push([new URL(r.url()).pathname, r.postData()]); });
+    const role = who => `form[id="people/${who}/role"]`, first = p.locator(".manage ul li", { hasText: "demo@example.org" });
+    const press = async selector => { const loaded = p.waitForEvent("load"); await (selector ? p.click(selector) : p.keyboard.press("Enter")); await loaded; };
+    check("in Dutch: the people, what they may and when they logged in", await p.innerText("h1") === "Beheer" && await p.locator(".manage ul li").count() === 3
+      && await p.innerText(role("sam") + ' [aria-pressed="true"]') === "bedienen" && /^\d+ \S+ \d{4}/.test(await p.innerText("ol time >> nth=0")), await p.innerText("ol time >> nth=0"));
+    check("the first manager has no buttons", await first.locator("button").count() === 0 && /Eerste beheerder/.test(await first.innerText()));
+    check("the demo has its console from the program: no address to fill in", await p.locator("#console").count() === 0 && await p.locator("#station").count() === 1);
+    await p.shot("manage-1440-nl");
+
+    await p.fill("#station", "Typed");
+    await press(role("alex") + ' button[value="operate"]');
+    check("a role is one value, sent to its own address", same(posts, [["/manage/people/alex/role", "value=operate"]]), posts);
+    const at = await p.locator(":target").boundingBox(), bar = await p.locator(".bar").boundingBox();
+    check("the page comes back with the new role, says so and shows where", await p.innerText(role("alex") + ' [aria-pressed="true"]') === "bedienen" && await p.innerText(".saved") === "Opgeslagen."
+      && await p.locator(":target").getAttribute("id") === "people/alex/role" && at.y >= bar.height && at.y + at.height <= 900, at);
+    check("what was typed elsewhere did not ride along", await p.inputValue("#station") === "Radio Example");
+    const focus = () => p.evaluate(() => `${document.activeElement.tagName} in ${document.activeElement.closest("form")?.id}`);
+    const sent = await focus(); await p.keyboard.press("Tab");
+    check("the focus is on the form that was sent, and the keyboard goes on there", sent === "FORM in people/alex/role" && await focus() === "BUTTON in people/alex/role", sent);
+
+    await p.fill("#station", "Radio Twee"); await press();
+    check("a setting is one value too", same(posts.at(-1), ["/manage/settings/station", "value=Radio+Twee"]) && await p.inputValue("#station") === "Radio Twee", posts.at(-1));
+    await press('form[id="people/sam/blocked"] button');
+    const sam = p.locator(".manage ul li", { hasText: "Sam Example" });
+    check("blocking says so, offers to lift it and leaves the role alone", same(posts.at(-1), ["/manage/people/sam/blocked", "value=true"]) && /Geblokkeerd/.test(await sam.innerText())
+      && await p.innerText('form[id="people/sam/blocked"]') === "Deblokkeren" && await p.innerText(role("sam") + ' [aria-pressed="true"]') === "bedienen", await sam.innerText());
+    await p.evaluate(() => document.getElementById("station").removeAttribute("maxlength"));
+    await p.fill("#station", "x".repeat(41)); await press();
+    check("the program refuses what a browser let through: says so, nothing changed", /klopt niet/.test(await p.innerText(".bar .error")) && await p.isHidden(".saved") && await p.inputValue("#station") === "Radio Twee", await p.innerText(".bar"));
+
+    /* The login page only shows up in a browser where nobody is logged in any more. */
+    const other = await p.context().newPage();
+    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/objects.js"></script><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
+    await p.fill("#station", "Left behind");
+    const again = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
+    await other.goto(program.address + "login");
+    check("the login page in another tab: this page loads again", await again && await p.inputValue("#station") === "Radio Twee");
+    const mock = new Mock([me({ role: "watch" }), { t: "panels", v: [FADERS] }, status()]);
+    const elsewhere = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
+    await mock.attach(other); await other.goto(program.address);
+    check("somebody who is no manager in another tab: this page loads again", await elsewhere);
+
+    await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
+    check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+    await p.shot("manage-390-nl");
+    /* 192.0.2.1 is an address for examples. */
+    const saved = await p.evaluate(() => fetch("/manage/settings/console", { method: "POST", body: new URLSearchParams({ value: "192.0.2.1" }) }).then(answer => answer.url));
+    await p.goto(program.address); await p.waitForTimeout(3000);
+    check("the demo never leaves its own console, whatever address is saved", saved.endsWith("/manage") && await p.evaluate(() => document.body.dataset.conn) === "ok");
+    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Languages and names"(check) {
@@ -468,6 +584,7 @@ const last = {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   address = `http://127.0.0.1:${server.address().port}/`;
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+  program = await startProgram();
   browser = await chromium.launch();
 
   let passed = 0, failed = 0;
@@ -483,6 +600,7 @@ const last = {
 
   await browser.close();
   server.close();
+  program.stop();
   console.log(`${passed} passed, ${failed} failed, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   process.exitCode = failed ? 1 : 0;
 })();

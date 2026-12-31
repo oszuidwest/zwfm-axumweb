@@ -7,23 +7,24 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
-	"net"
 	"net/http"
-	"net/netip"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 )
 
-//go:embed static
-var static embed.FS
+//go:embed static pages
+var embedded embed.FS // static is served as it is, the program fills in the pages
+
+// statusLogin closes the connection of somebody who is not logged in, or no longer.
+const statusLogin websocket.StatusCode = 4401
 
 // Labels holds the button texts by panel number and object.
 type Labels map[int]map[uint16]string
@@ -35,6 +36,14 @@ type key struct {
 
 // Messages to the browser. A frame is always a list of these.
 type (
+	meMessage struct {
+		T       string      `json:"t"`
+		Name    string      `json:"name"`
+		Role    access.Role `json:"role"`
+		Station string      `json:"station"`
+		Color   string      `json:"color"`
+		Demo    bool        `json:"demo"` // without a login, so nobody can log out
+	}
 	panelsMessage struct {
 		T string         `json:"t"`
 		V []bridge.Panel `json:"v"`
@@ -91,15 +100,14 @@ type request struct {
 	N        int    `json:"n"`
 	O        uint16 `json:"o"`
 	V        any    `json:"v"`
-	Password string `json:"password"`
 	Takeover bool   `json:"takeover"`
 }
 
 // Server connects browsers to the console.
 type Server struct {
-	password string // empty means view-only
-	log      *slog.Logger
-	mux      *http.ServeMux
+	gate    *access.Gate
+	log     *slog.Logger
+	handler http.Handler
 
 	ctx      context.Context // ends when the server closes
 	cancel   context.CancelFunc
@@ -113,7 +121,6 @@ type Server struct {
 	aliveEvery time.Duration
 	idleAfter  time.Duration
 	holdWait   time.Duration // the browser repeats every half second what is held
-	wrongWait  time.Duration
 
 	// mu is held while calling a Surface, so nothing can overtake a release. The
 	// Surface may hold its own lock while it calls client.update, which therefore
@@ -122,15 +129,13 @@ type Server struct {
 	source   *source
 	clients  map[*client]struct{}
 	operator *client
-	wrong    map[string]attempts // by host
 }
 
-// New prepares the server. Without a password nobody can operate.
-func New(surface bridge.Surface, password string, labels Labels, log *slog.Logger) *Server {
+// New prepares the server. gate decides who gets in and who may operate.
+func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Logger) *Server {
 	s := &Server{
-		password:   password,
+		gate:       gate,
 		log:        log,
-		mux:        http.NewServeMux(),
 		source:     newSource(surface, labels),
 		flushEvery: 50 * time.Millisecond,
 		writeWait:  5 * time.Second,
@@ -139,21 +144,10 @@ func New(surface bridge.Surface, password string, labels Labels, log *slog.Logge
 		aliveEvery: 2 * time.Second,
 		idleAfter:  2 * time.Minute,
 		holdWait:   1500 * time.Millisecond,
-		wrongWait:  time.Second,
 		clients:    map[*client]struct{}{},
-		wrong:      map[string]attempts{},
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	page, err := fs.Sub(static, "static")
-	if err != nil {
-		panic(err) // only possible with an invalid path above
-	}
-	files := http.FileServerFS(page)
-	s.mux.HandleFunc("GET /ws", s.serveSocket)
-	s.mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache") // a new version must show at once
-		files.ServeHTTP(w, r)
-	})
+	s.handler = http.NewCrossOriginProtection().Handler(s.routes()) // no changes from another site
 	return s
 }
 
@@ -172,49 +166,12 @@ func (s *Server) Use(surface bridge.Surface, labels Labels) {
 	}
 }
 
-// ServeHTTP serves the page and /ws.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !ownName(r.Host) {
-		http.Error(w, "Open this page with the IP address of the computer it runs on.", http.StatusMisdirectedRequest)
-		return
-	}
-	s.mux.ServeHTTP(w, r)
-}
-
-// ownName refuses names that somebody on the internet can own. Such a name can point to
-// this computer, and then a web site could read the console through the browser of a
-// visitor (DNS rebinding).
-func ownName(host string) bool {
-	if name, _, err := net.SplitHostPort(host); err == nil {
-		host = name
-	}
-	if _, err := netip.ParseAddr(strings.Trim(host, "[]")); err == nil {
-		return true
-	}
-	return !strings.Contains(host, ".") || strings.HasSuffix(strings.ToLower(host), ".local")
-}
-
 // Close releases pressed buttons and disconnects every browser.
 func (s *Server) Close() {
 	s.mu.Lock()
 	s.cancel()
 	s.mu.Unlock()
 	s.handlers.Wait()
-}
-
-// hostOf returns the address without the port. For IPv6 it is the first half: a computer
-// can pick any address with the same first half.
-func hostOf(remote string) string {
-	peer, err := netip.ParseAddrPort(remote)
-	if err != nil {
-		return remote
-	}
-	host := peer.Addr().Unmap()
-	if host.Is6() {
-		half, _ := host.Prefix(64)
-		return half.String()
-	}
-	return host.String()
 }
 
 func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
@@ -226,13 +183,21 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(4096)
 
+	token := s.gate.Token(r)
+	user, ok := s.gate.Check(token)
+	if !ok {
+		_ = conn.Close(statusLogin, "log in")
+		return
+	}
 	c := &client{
 		conn:    conn,
+		token:   token,
 		addr:    r.RemoteAddr,
-		host:    hostOf(r.RemoteAddr),
 		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}, 1),
 		pressed: map[key]time.Time{},
+		me:      s.who(user),
+		meDue:   true,
 		sets:    map[key]any{},
 	}
 	if !s.join(c) {
@@ -266,7 +231,7 @@ func (s *Server) read(ctx context.Context, c *client) error {
 			s.operate(c, m)
 		case err == nil && m.T == "sensor":
 			s.sensor(c, m)
-		default: // without the content, which may hold the password
+		default:
 			s.log.Warn("unknown message ignored", "browser", c.addr)
 		}
 	}
@@ -310,7 +275,13 @@ func (s *Server) send(ctx context.Context, c *client, messages []any) error {
 	return c.conn.Write(ctx, websocket.MessageText, data)
 }
 
-// ping returns when the browser no longer answers.
+// who returns what the page shows about its user.
+func (s *Server) who(user access.User) meMessage {
+	settings := s.gate.Store().Settings()
+	return meMessage{"me", user.Name, user.Role, settings.Station, settings.Color, s.gate.Demo()}
+}
+
+// ping returns when the browser no longer answers or its user may not watch any more.
 func (s *Server) ping(ctx context.Context, c *client) error {
 	tick := time.NewTicker(s.pingEvery)
 	defer tick.Stop()
@@ -319,6 +290,10 @@ func (s *Server) ping(ctx context.Context, c *client) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
+		}
+		if !s.recheck(c) {
+			_ = c.conn.Close(statusLogin, "log in")
+			return errors.New("no longer logged in")
 		}
 		pong, cancel := context.WithTimeout(ctx, s.pongWait)
 		err := c.conn.Ping(pong)

@@ -14,11 +14,11 @@ import (
 
 // client is one connected browser.
 type client struct {
-	conn *websocket.Conn
-	addr string
-	host string
-	wake chan struct{} // there is something to send
-	gone chan struct{} // the console dropped out
+	conn  *websocket.Conn
+	addr  string
+	token string        // session
+	wake  chan struct{} // there is something to send
+	gone  chan struct{} // the console dropped out
 
 	// Guarded by Server.mu.
 	unsubscribe func()
@@ -29,6 +29,8 @@ type client struct {
 	// What the browser still has to hear. Only the newest value per object is
 	// kept, so a slow browser never costs more memory than one full state.
 	mu        sync.Mutex
+	me        meMessage // who is looking; sent first, and again when it changes
+	meDue     bool
 	source    *source
 	helloDue  bool // panels and labels
 	known     bool // the first state of this source has arrived
@@ -103,6 +105,16 @@ func (c *client) setOperator(operating, busy bool, notice string) {
 	}
 }
 
+// setMe tells the browser who is looking, when that is news.
+func (c *client) setMe(me meMessage) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.me != me {
+		c.me, c.meDue = me, true
+		c.signal()
+	}
+}
+
 // answer sends the notice, or the status when a request to operate was granted.
 func (c *client) answer(notice string) {
 	c.mu.Lock()
@@ -127,6 +139,10 @@ func (c *client) take() []any {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var messages []any
+	if c.meDue {
+		messages = append(messages, c.me)
+		c.meDue = false
+	}
 	if c.helloDue {
 		messages = append(messages, c.source.hello...)
 		c.helloDue = false

@@ -6,6 +6,7 @@ Axum.WebSocketLink = class {
   static CHECK_MS = 1000;
   static SILENCE_MS = 5000;      // the program sends "alive" every 2 seconds
   static MAX_BUFFER = 2048;      // a full buffer would make operations arrive late
+  static LOGIN = 4401;           // the program closes with this code when nobody is logged in, or no longer
 
   constructor(url, handlers) {
     this.url = url;
@@ -31,7 +32,10 @@ Axum.WebSocketLink = class {
       this.tries = 0;
       this.handlers.onBatch(batch);
     };
-    ws.onclose = () => { if (ws === this.ws) this.lose(); };
+    ws.onclose = event => {
+      if (event.code === Axum.WebSocketLink.LOGIN) location.replace("/login");
+      else if (ws === this.ws) this.lose();
+    };
     this.watchdog = setInterval(() => { if (Date.now() - heard > Axum.WebSocketLink.SILENCE_MS) this.lose(); }, Axum.WebSocketLink.CHECK_MS);
   }
 

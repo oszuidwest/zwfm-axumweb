@@ -4,16 +4,8 @@ package web
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/subtle"
 	"time"
 )
-
-// attempts counts wrong passwords from one host.
-type attempts struct {
-	count int
-	next  time.Time // no new attempt before this moment
-}
 
 // isCard reports whether an object belongs to the card reader of the monitor
 // panel. Those hold a name and a password and are never forwarded or logged.
@@ -62,16 +54,16 @@ func (s *Server) operate(c *client, m request) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if on, _ := m.V.(bool); on {
-		c.answer(s.claim(c, m.Password, m.Takeover))
+		c.answer(s.claim(c, m.Takeover))
 	} else if s.operator == c {
 		s.setOperator(nil, "")
 	}
 }
 
 // claim makes c the operator or returns the code that says why not. s.mu is held.
-func (s *Server) claim(c *client, password string, takeover bool) string {
-	if s.password == "" {
-		return "no-password"
+func (s *Server) claim(c *client, takeover bool) string {
+	if user, ok := s.gate.Check(c.token); !ok || !user.Role.MayOperate() {
+		return "no-right"
 	}
 	if !c.hasConsole() {
 		return "no-console"
@@ -79,19 +71,6 @@ func (s *Server) claim(c *client, password string, takeover bool) string {
 	if s.operator == c {
 		return ""
 	}
-	a := s.wrong[c.host]
-	if time.Until(a.next) > 0 {
-		return "too-soon"
-	}
-	got, want := sha256.Sum256([]byte(password)), sha256.Sum256([]byte(s.password))
-	if subtle.ConstantTimeCompare(got[:], want[:]) != 1 {
-		a.next = time.Now().Add(s.wrongWait << min(a.count, 5)) // 1 to 32 seconds
-		a.count++
-		s.wrong[c.host] = a
-		s.log.Warn("wrong password", "browser", c.addr, "attempt", a.count)
-		return "wrong-password"
-	}
-	delete(s.wrong, c.host)
 	if s.operator != nil && !takeover {
 		return "busy"
 	}
@@ -128,6 +107,22 @@ func (s *Server) setOperator(next *client, notice string) {
 		}
 		c.setOperator(c == next, next != nil && c != next, text)
 	}
+}
+
+// recheck looks again at what the user may do, and tells the page when that, the name
+// or the station changed. Operating ends without the right to. It returns false when the
+// user may not even watch: logged out, blocked or too long ago.
+func (s *Server) recheck(c *client) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	user, ok := s.gate.Check(c.token)
+	if s.operator == c && (!ok || !user.Role.MayOperate()) {
+		s.setOperator(nil, "no-right")
+	}
+	if ok {
+		c.setMe(s.who(user))
+	}
+	return ok
 }
 
 // watch ends operating when the console drops out, so that nobody operates by

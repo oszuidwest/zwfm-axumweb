@@ -22,7 +22,7 @@ func NewWaiting() *Waiting {
 	return &Waiting{problem: "searching", subscribers: map[int]func(bridge.State, []bridge.Update){}}
 }
 
-// Report tells the browsers what is wrong: "not-found" or "no-panels".
+// Report tells the browsers what is wrong, with a code of the protocol.
 func (w *Waiting) Report(problem string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
