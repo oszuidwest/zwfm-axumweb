@@ -31,10 +31,10 @@ The management page tells when there is a new version. To update, run `docker co
 
 For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs, so let your monitoring look for `"console":true`: then the panels can be operated.
 
-Other programs, such as the control of a camera, can read what the faders, the buttons and the red lights show. They cannot operate anything. Put a key in `AXUMWEB_STATE_KEY` in `.env`, run `docker compose up -d` again and send that key along:
+Other programs, such as the control of a camera, can read the faders, the buttons and the red lights. They cannot operate anything. Put a key in `AXUMWEB_STATE_KEY` in `.env`, run `docker compose up -d` again and let the other program send that key along:
 
 ```sh
-curl -H "Authorization: Bearer $KEY" https://axum.example.org/state
+curl -H "Authorization: Bearer <key>" https://axum.example.org/state
 ```
 
 The answer is described in [docs/protocol.md](docs/protocol.md#state-for-other-programs). Without a key in `.env` this address does not exist.

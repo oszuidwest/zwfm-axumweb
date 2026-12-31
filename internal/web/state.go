@@ -31,19 +31,20 @@ func level(position float64, top int) *float64 {
 	return &db
 }
 
+// In both types nil stands for a value the console has not sent yet.
 type (
 	stateAnswer struct {
 		Console   bool         `json:"console"`
 		Problem   string       `json:"problem"`
-		RedLights []bool       `json:"red_lights"`
+		RedLights []any        `json:"red_lights"`
 		Strips    []stripState `json:"strips"`
 	}
 	stripState struct {
 		Panel   string    `json:"panel"`
 		Display [2]string `json:"display"`
-		Open    bool      `json:"open"`
+		Open    any       `json:"open"`
 		Level   *float64  `json:"level"`
-		Lit     []string  `json:"lit"` // texts of the buttons
+		On      []string  `json:"on"` // texts of the buttons
 	}
 )
 
@@ -59,7 +60,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	src, state, updates := s.now()
-	answer := stateAnswer{Console: state.Rack, Problem: state.Problem, RedLights: []bool{}, Strips: []stripState{}}
+	answer := stateAnswer{Console: state.Rack, Problem: state.Problem, RedLights: []any{}, Strips: []stripState{}}
 	if state.Rack { // without the console nothing is known
 		values := map[key]any{}
 		for _, u := range updates {
@@ -72,7 +73,11 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 				answer.Strips = append(answer.Strips, strips(p, values, src.labels[p.N])...)
 			case p.Kind == "meter":
 				for object := uint16(1041); object <= 1048; object++ {
-					answer.RedLights = append(answer.RedLights, values[key{p.N, object}] == 1.0)
+					light := values[key{p.N, object}]
+					if light != nil {
+						light = light == 1.0
+					}
+					answer.RedLights = append(answer.RedLights, light)
 				}
 			}
 		}
@@ -87,15 +92,16 @@ func strips(p bridge.Panel, values map[key]any, labels map[uint16]string) []stri
 	for i := range list {
 		object := func(first int) key { return key{p.N, uint16(first + i)} }
 		strip := &list[i]
-		strip.Panel, strip.Lit = p.Title, []string{}
+		strip.Panel, strip.On = p.Title, []string{}
 		strip.Display[0], _ = values[object(1024)].(string)
 		strip.Display[1], _ = values[object(1028)].(string)
-		position, _ := values[object(1104)].(float64)
-		strip.Level = level(position, p.Top)
-		strip.Open = strip.Level != nil
+		if position, ok := values[object(1104)].(float64); ok {
+			strip.Level = level(position, p.Top)
+			strip.Open = strip.Level != nil
+		}
 		for first := 1040; first < 1072; first += 4 {
 			if button := object(first); values[button] == 1.0 && labels[button.object] != "" {
-				strip.Lit = append(strip.Lit, labels[button.object])
+				strip.On = append(strip.On, labels[button.object])
 			}
 		}
 	}

@@ -179,26 +179,28 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
 
 ## State for other programs
 
-`GET /state` with the header `Authorization: Bearer` and the key of `AXUMWEB_STATE_KEY` answers with the state of that moment. Ask again for a newer one. A missing or wrong key gets status 401.
+`GET /state` with the header `Authorization: Bearer` and the key of `AXUMWEB_STATE_KEY` answers with what the console sent last. Ask again for a newer state. A missing or wrong key gets status 401.
 
 ```json
 {
   "console": true,
   "problem": "",
-  "red_lights": [true, false, false, false, false, false, false, false],
+  "red_lights": [true, false, null, null, null, null, null, null],
   "strips": [
-    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "level": -0.1, "lit": ["PGM", "ON"]},
-    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "level": null, "lit": ["PGM"]}
+    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "level": -0.1, "on": ["PGM", "ON"]},
+    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "level": null, "on": ["PGM"]}
   ]
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `console`, `problem` | as in `/status`. Without the console the two lists are empty |
-| `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up |
-| `strips` | the strips of the fader panels that are set up, in the order of the page |
+| `console`, `problem` | as in `/status`. Without the console the two lists are empty. It takes about 4 seconds to notice that the console is gone |
+| `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up; with a second one its eight follow |
+| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two |
 | `display` | the two lines of the display. What they show is a setting of the console |
 | `open` | the fader is above -80 dB, which is when the console counts it as open. It says nothing about the *On* button |
 | `level` | level of the fader in dB, as the page shows it; `null` when it is not open |
-| `lit` | texts of the buttons that are lit. A button without a text is left out |
+| `on` | texts of the buttons that are on for the console, whatever their colour. A button without a text is left out |
+
+A red light or `open` is `null` as long as the console has not sent it: for a moment after it comes back, and always when it has no function on the console. Do not take `null` for off or closed.

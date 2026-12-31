@@ -372,8 +372,8 @@ func TestStateOfTheConsole(t *testing.T) {
 	b.wait("the console", func(m message) bool { return m["t"] == "status" && m["rack"] == true })
 	console.Change(1, func(m *rack.Module) { m.On = true; m.SetFader(1023) })
 
-	want := `{"console":true,"problem":"","red_lights":[true,false,false,false,false,false,false,false],"strips":[` +
-		`{"panel":"Modules 1-4","display":["Mod 1","Mic 1"],"open":true,"level":-0.1,"lit":["PGM","ON"]},`
+	want := `{"console":true,"problem":"","red_lights":[true,null,null,null,null,null,null,null],"strips":[` +
+		`{"panel":"Modules 1-4","display":["Mod 1","Mic 1"],"open":true,"level":-0.1,"on":["PGM","ON"]},`
 	body := ""
 	for deadline := time.Now().Add(5 * time.Second); !strings.HasPrefix(body, want); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {
@@ -408,8 +408,8 @@ func TestLoadConfig(t *testing.T) {
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"no secret", "AXUMWEB_CLIENT_SECRET", "", "set AXUMWEB_CLIENT_SECRET"},
 		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
-		{"key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", minStateKey), ""},
-		{"short key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", minStateKey-1), "AXUMWEB_STATE_KEY"},
+		{"key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", 32), ""},
+		{"short key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", 31), "AXUMWEB_STATE_KEY"},
 		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
 	for _, tt := range tests {
