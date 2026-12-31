@@ -77,12 +77,14 @@ func TestLevel(t *testing.T) {
 	for _, tt := range []struct {
 		position float64
 		top      int
-		want     float64 // 0 at position 0: closed
+		want     float64
 	}{
 		{1023, 10, 10}, {1023, 0, 0}, {815, 10, 0}, {815, 0, -10}, {472, 10, -15}, {36, 0, -79.4}, {31, 10, -78.8},
 	} {
-		if got := level(tt.position, tt.top); got == nil || *got != tt.want {
-			t.Errorf("position %v with top %d: %v, want %v", tt.position, tt.top, got, tt.want)
+		if got := level(tt.position, tt.top); got == nil {
+			t.Errorf("position %v with top %d: closed, want %v", tt.position, tt.top, tt.want)
+		} else if *got != tt.want {
+			t.Errorf("position %v with top %d: %v, want %v", tt.position, tt.top, *got, tt.want)
 		}
 	}
 	for _, tt := range []struct {
