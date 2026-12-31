@@ -65,7 +65,7 @@
       return b;
     };
     controls.stepper(make("step minus", minus, 20, "-", t("encoderDown")), n, turn, -1);
-    controls.button(make("cap", cap, 32, "", t("encoderPush")), n, push);
+    controls.button(make("cap", cap, 32, "", t("encoderPush")), n, push, turn);
     controls.stepper(make("step plus", plus, 20, "+", t("encoderUp")), n, turn, 1);
   }
 
@@ -143,9 +143,10 @@
     sliderRole(fader, t("fader", { strip: number }), true);
     const track = el("div", "track", fader);
     const carriage = el("div", "carriage", track);
-    el("div", "fader-cap", carriage);
+    const cap = el("div", "fader-cap", carriage);
     controls.slider(fader, n, FBP.fader(s), {
       touch: FBP.touch(s),
+      cap,
       travel: () => track.getBoundingClientRect().height,
       paint: v => { carriage.style.transform = `translateY(${-(v ?? 0) / 1023 * 100}%)`; },
       describe: v => Axum.formatDb(Axum.positionToDb(v, panel.top)),

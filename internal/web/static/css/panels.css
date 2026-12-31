@@ -94,6 +94,15 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .fader.held .carriage { transition: none; }
 .fader.held .fader-cap, .dial.held .hand::before { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* Somebody else uses this now. */
+[data-by] { outline: 3px solid var(--yellow); outline-offset: 2px; }
+[data-by]::before {
+  content: attr(data-by); position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 50%; transform: translateX(-50%);
+  max-width: 100px; padding: 0 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--yellow); color: #221a02; font-size: 14px; line-height: 22px; font-weight: 500; pointer-events: none;
+}
+[data-side="left"]::before { left: 0; transform: none; }
+[data-side="right"]::before { left: auto; right: 0; transform: none; }
 .fader.unknown .fader-cap, .dial.unknown .hand { display: none; }
 
 .dial { touch-action: none; cursor: ns-resize; }

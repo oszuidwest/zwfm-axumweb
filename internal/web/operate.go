@@ -3,9 +3,13 @@
 package web
 
 import (
+	"cmp"
 	"context"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
@@ -32,6 +36,12 @@ func (s *Server) join(c *client) bool {
 	s.clients[c] = struct{}{}
 	c.busy = s.operator != nil
 	c.follow(s.source)
+	if s.operator != nil {
+		for k := range s.operator.pressed {
+			c.touch(k, true)
+		}
+	}
+	s.tellPeople()
 	return true
 }
 
@@ -42,6 +52,36 @@ func (s *Server) leave(c *client) {
 	c.unsubscribe()
 	if s.operator == c {
 		s.setOperator(nil, "")
+	}
+	s.tellPeople()
+}
+
+// tellPeople tells every browser who has the page open. A person with more than one
+// browser is in the list once. s.mu is held.
+func (s *Server) tellPeople() {
+	users := map[string]access.User{}
+	for c := range s.clients {
+		users[c.user.ID] = c.user
+	}
+	list := slices.SortedFunc(maps.Values(users), func(a, b access.User) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	for c := range s.clients {
+		people := make([]visitor, len(list))
+		for i, u := range list {
+			people[i] = visitor{u.Name, s.operator != nil && s.operator.user.ID == u.ID, u.ID == c.user.ID}
+		}
+		c.setPeople(people)
+	}
+}
+
+// touch tells the other browsers which control the operator holds or has just used.
+// s.mu is held.
+func (s *Server) touch(k key, held bool) {
+	for c := range s.clients {
+		if c != s.operator {
+			c.touch(k, held)
+		}
 	}
 }
 
@@ -86,6 +126,7 @@ func (s *Server) setOperator(next *client, notice string) {
 			if err := s.source.surface.Sensor(k.panel, k.object, 0); err != nil {
 				s.log.Warn("button not released", "panel", k.panel, "object", k.object, "error", err)
 			}
+			s.touch(k, false)
 		}
 		clear(old.pressed)
 		s.log.Info("operating stopped", "browser", old.addr)
@@ -103,6 +144,7 @@ func (s *Server) setOperator(next *client, notice string) {
 		}
 		c.setOperator(c == next, next != nil && c != next, text)
 	}
+	s.tellPeople()
 }
 
 // recheck looks again at what the user may do, and tells the page when that, the name
@@ -116,7 +158,9 @@ func (s *Server) recheck(c *client) bool {
 		s.setOperator(nil, "no-right")
 	}
 	if ok {
+		c.user = user
 		c.setMe(s.who(user))
+		s.tellPeople()
 	}
 	return ok
 }
@@ -175,7 +219,8 @@ func (s *Server) sensor(c *client, m request) {
 	}
 	c.last = time.Now()
 	c.idle.Reset(s.idleAfter)
-	if k := (key{m.N, m.O}); isButton(kind, m.O) {
+	k := key{m.N, m.O}
+	if isButton(kind, m.O) {
 		_, held := c.pressed[k]
 		if value == 0 {
 			delete(c.pressed, k)
@@ -188,5 +233,8 @@ func (s *Server) sensor(c *client, m request) {
 	}
 	if err := s.source.surface.Sensor(m.N, m.O, value); err != nil {
 		s.log.Warn("operation not sent", "panel", m.N, "object", m.O, "error", err)
+		return
 	}
+	_, held := c.pressed[k]
+	s.touch(k, held)
 }

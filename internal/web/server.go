@@ -45,6 +45,15 @@ type (
 		Color   string      `json:"color"`
 		Demo    bool        `json:"demo"` // without a login, so nobody can log out
 	}
+	peopleMessage struct {
+		T string    `json:"t"`
+		V []visitor `json:"v"`
+	}
+	visitor struct {
+		Name      string `json:"name"`
+		Operating bool   `json:"operating"`
+		You       bool   `json:"you"` // whose browser this is
+	}
 	panelsMessage struct {
 		T string         `json:"t"`
 		V []bridge.Panel `json:"v"`
@@ -56,7 +65,7 @@ type (
 		Busy      bool   `json:"busy"`
 		Problem   string `json:"problem"`
 	}
-	valueMessage struct { // "label" or "set"
+	valueMessage struct { // "label", "set" or "touch"
 		T string `json:"t"`
 		N int    `json:"n"`
 		O uint16 `json:"o"`
@@ -193,6 +202,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 	c := &client{
 		conn:    conn,
 		token:   token,
+		user:    user,
 		addr:    r.RemoteAddr,
 		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}, 1),
@@ -200,6 +210,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		me:      s.who(user),
 		meDue:   true,
 		sets:    map[key]any{},
+		touches: map[key]bool{},
 	}
 	if !s.join(c) {
 		return

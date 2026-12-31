@@ -14,6 +14,7 @@
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
     role: "manage",                            // of the user; the simulator has no login
+    people: [],                                // who has this page open
   };
   let chosen = false;                          // the user picked which panels to see
   let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
@@ -49,6 +50,8 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
+        else if (msg.t === "touch") controls.touch(msg.n, msg.o, msg.v, operator());
+        else if (msg.t === "people") onPeople(msg.v);
         else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
         else if (msg.t === "label") store.setLabel(msg.n, msg.o, msg.v);
@@ -60,6 +63,8 @@
       if (state.open || !state.lostAt) state.lostAt = new Date();
       endOperating(operating() ? t("endedOffline") : "");
       Object.assign(state, { open: false, rack: false, busy: false, problem: "" });
+      onPeople([]);
+      controls.clearTouches();
       store.expire();
       closeDialog();
       render();
@@ -69,7 +74,7 @@
   function onStatus(msg) {
     const was = operating(), hadRack = state.rack;
     if (msg.rack && !hadRack) state.lostAt = null;
-    if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); }
+    if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); controls.clearTouches(); }
     Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? t("problem." + msg.problem) : "" });
     /* Why it ended comes as a notice, before or after this status. */
     if (was && !operating()) endOperating(t(msg.rack ? "endedOther" : "endedConsole"));
@@ -82,13 +87,36 @@
   /* Why operating was refused or has ended. */
   const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
-    const text = t("notice." + code);
+    const text = named("notice." + code);
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
       answer(text);
     }
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
+  }
+
+  /* Who else has this page open, and which of them operates. */
+  const operator = () => state.people.find(p => p.operating)?.name || "";
+  /* The text with the name of whoever operates. Is that you in another browser, then it is without a name. */
+  const named = key => {
+    const other = state.people.find(p => p.operating && !p.you);
+    return other && Axum.TEXTS.en[key + ".by"] ? t(key + ".by", { name: other.name }) : t(key);
+  };
+  function onPeople(list) {
+    state.people = list;
+    $("people").hidden = list.length < 2;
+    $("people").classList.toggle("operated", list.some(p => p.operating));
+    $("people-count").textContent = t("people", { count: list.length });
+    $("people-list").replaceChildren(...list.map(p => {
+      const line = el("li", p.operating ? "operated" : "");
+      el("i", "", line).ariaHidden = "true";
+      el("span", "", line, p.name).translate = false;
+      el("small", "", line, [p.you && t("you"), p.operating ? t("operates") : !p.you && t("watches")].filter(Boolean).join(", "));
+      return line;
+    }));
+    updateDialog();
+    render();
   }
 
   /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
@@ -108,6 +136,8 @@
   function onPanels(list) {
     closeDialog();
     controls.releaseAll();
+    controls.clearTouches();
+    controls.marks.clear();
     if (!store.fresh) store.expire();
     store.clearPanels();
     panels = list.filter(p => Axum.builders[p.kind]);
@@ -244,6 +274,7 @@
   function updateDialog() {
     if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
     $("ask-busy").hidden = !state.busy;
+    $("ask-busy").textContent = named("askBusy");
     $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
     $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");
     $("ask-ok").disabled = !live();
@@ -274,7 +305,7 @@
     write($("status-sub"), conn === "connecting" ? t("operatingBlocked")
       : conn === "lost" ? state.problem || t("valuesStale")
       : on ? (left * 1000 <= WARN_MS ? t("stopsIn", { seconds: Math.max(0, left) }) : t("youOperate"))
-      : state.problem || (state.busy ? t("otherOperates") : t("viewOnly")));
+      : state.problem || (state.busy ? named("otherOperates") : t("viewOnly")));
     $("empty").hidden = !state.open || panels.length > 0;
     write($("empty"), state.problem || t("problem.searching"));
     $("mode").hidden = state.role === "watch";

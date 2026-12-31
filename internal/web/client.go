@@ -4,11 +4,13 @@ package web
 
 import (
 	"math"
+	"slices"
 	"sync"
 	"time"
 
 	"github.com/coder/websocket"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
@@ -22,6 +24,7 @@ type client struct {
 	gone  chan struct{} // the console dropped out
 
 	// Guarded by Server.mu.
+	user        access.User
 	unsubscribe func()
 	pressed     map[key]time.Time // held buttons, with the last press or repeat
 	idle        *time.Timer
@@ -32,6 +35,8 @@ type client struct {
 	mu        sync.Mutex
 	me        meMessage // who is looking; sent first, and again when it changes
 	meDue     bool
+	people    []visitor // who has the page open
+	peopleDue bool
 	source    *source
 	helloDue  bool // panels and labels
 	known     bool // the first state of this source has arrived
@@ -42,6 +47,7 @@ type client struct {
 	notice    string // code for this browser only, sent once
 	statusDue bool
 	sets      map[key]any
+	touches   map[key]bool // what the operator holds (true) or has just used
 }
 
 // follow subscribes to a source and forgets everything of the previous one.
@@ -50,6 +56,7 @@ func (c *client) follow(src *source) {
 	c.mu.Lock()
 	c.source, c.helloDue, c.known = src, true, false
 	clear(c.sets)
+	clear(c.touches)
 	c.signal()
 	c.mu.Unlock()
 	c.unsubscribe = src.surface.Subscribe(func(state bridge.State, updates []bridge.Update) {
@@ -116,6 +123,24 @@ func (c *client) setMe(me meMessage) {
 	}
 }
 
+// setPeople tells the browser who has the page open, when that is news.
+func (c *client) setPeople(people []visitor) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !slices.Equal(c.people, people) {
+		c.people, c.peopleDue = people, true
+		c.signal()
+	}
+}
+
+// touch tells the browser that the operator holds a control or has just used it.
+func (c *client) touch(k key, held bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.touches[k] = held
+	c.signal()
+}
+
 // answer sends the notice, or the status when a request to operate was granted.
 func (c *client) answer(notice string) {
 	c.mu.Lock()
@@ -148,6 +173,10 @@ func (c *client) take() []any {
 		messages = append(messages, c.source.hello...)
 		c.helloDue = false
 	}
+	if c.peopleDue {
+		messages = append(messages, peopleMessage{"people", c.people})
+		c.peopleDue = false
+	}
 	if !c.known {
 		return messages
 	}
@@ -166,7 +195,11 @@ func (c *client) take() []any {
 	for k, v := range c.sets {
 		messages = append(messages, valueMessage{"set", k.panel, k.object, v})
 	}
+	for k, held := range c.touches {
+		messages = append(messages, valueMessage{"touch", k.panel, k.object, held})
+	}
 	clear(c.sets)
+	clear(c.touches)
 	c.statusDue, c.rackLost, c.notice = false, false, ""
 	return messages
 }

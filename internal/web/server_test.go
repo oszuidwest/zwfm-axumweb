@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -272,7 +273,7 @@ func TestFirstMessages(t *testing.T) {
 			sets[key{m.N, m.O}] = m.V
 		}
 	}
-	if got, want := slices.Compact(order), []string{"me", "panels", "label", "status", "set"}; !slices.Equal(got, want) {
+	if got, want := slices.Compact(order), []string{"me", "panels", "label", "people", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 	if want := map[key]any{{1, 1056}: "PFL", {2, 1024}: "CRM"}; !maps.Equal(labelled, want) {
@@ -426,6 +427,39 @@ func TestTakeover(t *testing.T) {
 	second.sensor(1, 1041, 0)
 	// The release of the first browser comes before anything of the second.
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
+}
+
+// The others see what the operator holds, and for a moment what was used. The operator
+// gets nothing about itself.
+func TestTouches(t *testing.T) {
+	t.Parallel()
+	e := start(t, nil)
+	first, second := e.dial(t), e.dial(t)
+	first.mustOperate()
+	touched := func(b *browser, object uint16, held bool) {
+		t.Helper()
+		b.until(fmt.Sprintf("touch of %d, held %v", object, held), func(m message) bool {
+			return m.T == "touch" && m.N == 1 && m.O == object && m.V == held
+		})
+	}
+	first.sensor(1, 1040, 1)
+	touched(second, 1040, true)
+	first.sensor(1, 1104, 500)
+	touched(second, 1104, false)
+	touched(e.dial(t), 1040, true) // joins while the button is held
+	first.sensor(1, 1041, 1)
+	touched(second, 1041, true)
+	first.sensor(1, 1041, 0)
+	touched(second, 1041, false)
+
+	third := e.dial(t)
+	third.mustAnswer("operating", true)
+	touched(second, 1040, false) // the program let go of it
+	third.sensor(1, 1042, 1)
+	touched(first, 1042, true)
+	if i := slices.IndexFunc(first.seen, func(m message) bool { return m.T == "touch" }); first.seen[i].O != 1042 && first.seen[i].O != 1040 {
+		t.Errorf("the operator was told about itself: %+v", first.seen[i])
+	}
 }
 
 func TestRelease(t *testing.T) {

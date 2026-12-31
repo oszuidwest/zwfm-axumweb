@@ -482,6 +482,86 @@ const parts = {
     check("no errors", !p.errors.length, p.errors);
   },
 
+  async "Who else is there"(check) {
+    const person = (name, operating = false, you = false) => ({ name, operating, you });
+    const people = (...v) => ({ t: "people", v });
+    const touch = (o, v, n = 1) => ({ t: "touch", n, o, v });
+    const tom = person("Tom", false, true), long = "Alexandra van der Example-Jansen";
+    let reply = () => [];
+    const MONITOR = { n: 2, kind: "monitor", title: "Monitor", configured: true };
+    const mock = new Mock([me({ name: "Tom", role: "operate" }), { t: "panels", v: [FADERS, MONITOR] }, label(1048, "PFL"), people(tom), status(), set(1104, 700), set(1081, 500, 2)], msg => reply(msg));
+    const p = await open("", { mock });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(80); };
+    const tags = () => p.evaluate(() => [...document.querySelectorAll("[data-by]")].map(e => [e.getAttribute("aria-label") || e.className, e.dataset.by]));
+    const eva = person("Eva", true), lisa = person("Lisa <b>");
+    check("alone: no list", await p.isHidden("#people") && await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
+    await send(people(eva, lisa, tom), status({ busy: true }));
+    check("three people, and who operates", await p.innerText("#people summary") === "3 people" && await p.innerText("#status-sub") === "Eva is operating", await p.innerText("#status-sub"));
+    await p.click("#people summary");
+    check("the list says who does what", same((await p.innerText("#people-list")).split("\n").filter(Boolean), ["Eva", "operating", "Lisa <b>", "watching", "Tom", "you"]), await p.innerText("#people-list"));
+    await p.shot("people-1440");
+    await send(people(eva, tom));
+    check("somebody leaves while the list is open", await p.isVisible("#people-list") && await p.locator("#people-list li").count() === 2);
+    await p.click("#people summary");
+
+    const FADER = "fader-cap", PFL = "PFL, strip 1";
+    await send(touch(1108, true), touch(1104, false));
+    check("a held fader has the name on its knob", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.waitForTimeout(1100);
+    check("and keeps it as long as it is held", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.shot("touch-1440");
+    await send(touch(1108, false));
+    check("the name stays a moment after letting go", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.waitForTimeout(1100);
+    check("and is gone then", same(await tags(), []), await tags());
+    await send(touch(1048, false), touch(1032, false), touch(1024, true, 9));
+    check("a tap and a turn show for a moment, an unknown panel is no problem", same((await tags()).map(q => q[1]), ["Eva", "Eva"]) && (await tags()).some(q => q[0] === PFL), await tags());
+    await send(touch(1048, true), status({ rack: false, problem: "no-connection" }));
+    check("console lost: no names", same(await tags(), []), await tags());
+    await send(status({ busy: true }), touch(1048, true));
+    await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048, true));
+    check("the panels are drawn again: the name is there", (await tags()).length === 1, await tags());
+    await send(people(person("Eva"), tom), touch(1048, false), status());
+    check("operating ends: the name goes, and nobody is named", await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
+    await p.waitForTimeout(1100);
+    await send(touch(1048, false));
+    check("nobody operates: no empty name", same(await tags(), []), await tags());
+
+    await send(people(eva, tom), status({ busy: true }));
+    await p.click("#mode");
+    check("the question says who operates", /^Eva is operating now/.test(await p.innerText("#ask-busy")), await p.innerText("#ask-busy"));
+    await send(people(person("Eva"), person("Lisa", true), tom));
+    check("somebody else takes over meanwhile: the question and the bar follow", /^Lisa/.test(await p.innerText("#ask-busy")) && await p.innerText("#status-sub") === "Lisa is operating", await p.innerText("#ask-busy"));
+    reply = () => [people(person("Eva"), person("Lisa"), { ...tom, operating: true }), status({ operating: true })];
+    await p.click("#ask-ok"); await p.waitForTimeout(80);
+    check("operating yourself", await p.innerText("#status-sub") === "You are operating the console", await p.innerText("#status-sub"));
+    await send(people(eva, tom), status({ busy: true }), notice("taken-over"));
+    check("the notice says who took over", /^Eva has taken over/.test(await p.innerText("#notice-text")), await p.innerText("#notice-text"));
+    await send(people(person("Eva"), { ...tom, operating: true }), status({ busy: true }));
+    check("yourself in another browser: not your own name", await p.innerText("#status-sub") === "Another browser is operating", await p.innerText("#status-sub"));
+
+    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, true), touch(1081, true, 2));
+    check("a fader and a knob at the same time", same((await tags()).map(q => q[1]), [long, long]), await tags());
+    await send(touch(1040, true), touch(1055, true));
+    const cut = await p.evaluate(() => [...document.querySelectorAll("[data-by]")].filter(e => {
+      const own = e.getBoundingClientRect(), plate = e.closest(".plate").getBoundingClientRect(), tag = getComputedStyle(e, "::before");
+      const scale = plate.width / e.closest(".plate").offsetWidth, half = (parseFloat(tag.width) + 16) * scale / 2;
+      const middle = { left: own.left + half, right: own.right - half, "": own.left + own.width / 2 }[e.dataset.side];
+      return middle - half < plate.left || middle + half > plate.right;
+    }).map(e => e.getAttribute("aria-label") || e.className));
+    check("the names stay within their panel, also at its edges", (await tags()).length === 4 && !cut.length, [cut, await tags()]);
+    for (const width of [1024, 600, 390]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
+      if (!await p.isVisible("#people-list")) await p.click("#people summary");
+      const list = await p.locator("#people > div").boundingBox();
+      check(`a long name at ${width}: the list and the page fit`, list.x >= 0 && list.x + list.width <= width && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), list);
+      await p.shot("people-" + width);
+    }
+    await mock.sockets.at(-1).close(); await p.waitForTimeout(100);
+    check("connection lost: no list and no names", await p.isHidden("#people") && same(await tags(), []), await tags());
+    check("no errors", !p.errors.length, p.errors);
+  },
+
   async "Management page"(check) {
     const p = await open("manage", { base: program.address, locale: "nl-NL" });
     const posts = [];
