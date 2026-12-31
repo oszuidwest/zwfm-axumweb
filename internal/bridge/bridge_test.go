@@ -465,34 +465,49 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 func TestOldMessageBeforeLoading(t *testing.T) {
 	t.Parallel()
 	const button = 1044
-	c := newConsole(t)
-	s := connect(t, c, func(b *Bridge) { b.limits.load, b.limits.release = 500*time.Millisecond, 5*time.Second })
-	s.ready(t)
-	operate(t, s, 1, button, 1)
-	eventually(t, "the console gets the press", func() bool { ops, _ := c.received(); return len(ops) == 1 })
-	c.drop()
-	eventually(t, "the bridge notices", func() bool { return !s.viewer.now().Rack })
-	c.mu.Lock()
-	c.notLoading[1000] = true
-	c.values[1000][button] = mambanet.StateValue(1, 1)
-	c.mu.Unlock()
-	c.comeBack()
-	eventually(t, "the old message arrives", func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		for id, n := range c.nodes {
-			if id.Product == 1000 && n.peer != nil {
-				c.send(c.object(n, button, mambanet.SetActuator, mambanet.StateValue(1, 1)))
+	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	b.connected, b.missing = true, start
+	for i, n := range b.nodes {
+		b.handle(assignment(n.Identity, uint32(8+i)), start)
+	}
+	n := b.nodes[0]
+	n.held[button] = true
+	release, err := n.operation(button, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
+	for _, step := range []struct {
+		name  string
+		after time.Duration
+		heard bool
+		want  int
+	}{
+		{"old message", time.Second, true, 0},
+		{"silent again", 3 * time.Second, false, 0},
+		{"loaded", 3 * time.Second, true, 1},
+		{"later", 4 * time.Second, true, 0},
+	} {
+		now := start.Add(step.after)
+		if step.heard {
+			b.handle(on, now)
+		}
+		if err := b.tick(now); err != nil {
+			t.Fatal(err)
+		}
+		releases := 0
+		for _, m := range b.outgoing() {
+			if slices.Equal(m.Data, release.Data) {
+				releases++
 			}
 		}
-		return s.viewer.has(Update{1, button, 1.0})
-	})
-	time.Sleep(3 * tickEvery) // now a release would be ignored
-	c.load(1000)
-	eventually(t, "the button is released", func() bool { return !s.Pending() })
-	time.Sleep(3 * tickEvery)
-	if ops, ignored := c.received(); len(ops) != 2 || ops[1].value != 0 || len(ignored) != 0 {
-		t.Errorf("console got %v and ignored %v, want one press and one release", ops, ignored)
+		if releases != step.want {
+			t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
+		}
 	}
 }
 

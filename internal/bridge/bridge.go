@@ -417,7 +417,7 @@ func (b *Bridge) tick(now time.Time) error {
 		}
 	}
 	for _, n := range b.nodes {
-		b.releaseHeld(n, now.Sub(b.missing))
+		b.releaseHeld(n, b.heard.Sub(b.missing)) // not in a new silence
 		for _, number := range slices.Sorted(maps.Keys(n.faders)) {
 			b.send(n, number, n.faders[number])
 		}
@@ -572,7 +572,8 @@ func decode(v mambanet.Value) (any, error) {
 // long press and switches an on/off button (engine.c:2035-2050), so after a restart
 // of the engine it can put a module on air. A button that was pressed when the
 // connection was lost is therefore released only when the engine says that this
-// button is still on (see releaseHeld). Then the release can switch it off, never on.
+// button is still on (see releaseHeld). Then the release switches it off, unless
+// somebody presses that button on the console at the same moment.
 func (b *Bridge) release(n *node) {
 	for _, number := range slices.Sorted(maps.Keys(n.pressed)) {
 		b.send(n, number, 0)
@@ -581,7 +582,7 @@ func (b *Bridge) release(n *node) {
 }
 
 // releaseHeld releases the buttons that were held when the connection was lost and are
-// still on. addressed is how long all panels have had an address.
+// still on. addressed is how long after the last address we heard from the console.
 func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
 	if addressed > b.limits.release {
 		clear(n.held)
