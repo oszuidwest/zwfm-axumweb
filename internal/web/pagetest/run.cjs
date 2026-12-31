@@ -344,14 +344,19 @@ const parts = {
     check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
     await send({ t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] }, status());
     check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
+    const lit = () => p.evaluate(() => [...document.querySelectorAll(".meters i.on")].map(e => e.textContent || e.nextSibling.textContent).join(", "));
     await send(set(1024, 0, 4), set(1041, 1, 4));
-    check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await p.locator(".reds .on").count() === 1 && await p.locator(".sign.on").count() === 1);
+    check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await lit() === "ON AIR, Red light 1 on");
     await send(set(1050, 1, 4), set(1051, 99, 4), set(1052, 30, 4));
-    check("end time without an hour", (await p.innerText(".facts")).includes("xx:30:00"), await p.innerText(".facts"));
+    check("end time without an hour", (await p.innerText(".meters")).includes("xx:30:00"), await p.innerText(".meters"));
     await p.click('#toggles [data-n="4"]');
     await send(set(1024, -50, 4), set(1041, 0, 4));
     await p.click('#toggles [data-n="4"]');
-    check("reopened meters show silence and the light is out", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)" && await p.locator(".sign.on").count() === 0);
+    check("reopened meters show silence and the light is out", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)" && await lit() === "");
+    const spoken = () => p.evaluate(() => [document.querySelector(".meters [role=status]"), ...document.querySelectorAll(".reds .sr")].map(e => e.textContent).filter(text => /^Not|off$/.test(text)).join());
+    check("red lights that the console has not sent yet are not called off", await spoken() === "Red light 1 off", await spoken());
+    await send(...[1042, 1043, 1044, 1045, 1046, 1047, 1048].map(o => set(o, 0, 4)));
+    check("all red lights are off: not on air", /^Not on air,Red light 1 off,.*,Red light 8 off$/.test(await spoken()), await spoken());
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
     check("no errors", !p.errors.length, p.errors);
@@ -417,19 +422,19 @@ const parts = {
       const [high, low] = [await centre(1023), await centre(0)];
       check("knob runs from 517 to 775", Math.abs(high - 517) < .6 && Math.abs(low - 775) < .6, [high, low]);
       if (top) continue;
-      check("1440 x 900: four fader panels and the monitor panel without scrolling", await p.evaluate(() => document.querySelectorAll(".drawn:not([hidden])").length === 5 && document.documentElement.scrollWidth <= 1440 && document.documentElement.scrollHeight <= 900));
+      check("1440 x 900: four fader panels and the monitor panel without scrolling", await p.evaluate(() => document.querySelectorAll(".panel:not([hidden])").length === 5 && document.documentElement.scrollWidth <= 1440 && document.documentElement.scrollHeight <= 900));
       const hits = await p.evaluate(() => {
         const bad = [];
         let beside = 0;
-        for (const e of document.querySelectorAll(".drawn:not([hidden]) :is(button, [role=slider])")) {
+        for (const e of document.querySelectorAll(".panel:not([hidden]) :is(button, [role=slider])")) {
           const b = e.getBoundingClientRect();
           for (const [fx, fy] of [[.5, .5], [.2, .2], [.8, .2], [.2, .8], [.8, .8]]) if (!e.contains(document.elementFromPoint(b.x + b.width * fx, b.y + b.height * fy))) bad.push(e.getAttribute("aria-label"));
           if (e.classList.contains("sw") && document.elementFromPoint(b.x - 4, b.y + b.height / 2) === e && document.elementFromPoint(b.x + b.width / 2, b.bottom + 4) === e) beside++;
         }
-        return { bad, beside, all: document.querySelectorAll(".drawn:not([hidden]) .sw").length };
+        return { bad, beside, all: document.querySelectorAll(".panel:not([hidden]) .sw").length };
       });
       check("every control reacts at its own place, buttons also just beside it", !hits.bad.length && hits.beside === hits.all, hits);
-      const wide = await p.evaluate(() => [...document.querySelectorAll(".drawn:not([hidden]) .sw span")].filter(e => {
+      const wide = await p.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) .sw span")].filter(e => {
         const text = document.createRange();
         text.selectNodeContents(e);
         const t = text.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(), edge = e.parentElement.clientLeft * b.width / e.parentElement.offsetWidth;
@@ -575,8 +580,8 @@ const parts = {
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
         await p.evaluate(() => { for (const n of Axum.sim.meterPanels) for (const [o, v] of [["endEnabled", 1], ["micTimer", 1], ["countDown", 30]]) Axum.sim.set(n, Axum.METER[o], v); });
         await p.waitForTimeout(50);
-        const over = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => e.querySelectorAll(".facts > :not([hidden])").length === 4 ? e.scrollHeight - e.clientHeight : "not all facts show"));
-        check(`${width} x ${height} ${query || "default"}: the meters fit in their panel`, over.every(px => px <= 0), over);
+        const times = await p.evaluate(() => [...document.querySelectorAll(".meters:not([hidden])")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
+        check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
         await p.shot(width + query.replace(/[&=#,]/g, "-"));
         await p.context().close();
       }

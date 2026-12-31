@@ -29,9 +29,10 @@ Axum.METER = {
     { left: 1034, right: 1035, labels: [1036] },
     { left: 1037, right: 1038, labels: [1039] },
   ],
+  /* dB and the place in percent of the height: fine at the top, coarse at the bottom, like a DIN meter. */
+  scale: [[-50, 0], [-40, 7], [-30, 16], [-20, 31], [-10, 55], [-5, 70], [0, 85], [5, 100]],
   mainLabel: 1040,
   redlight: nr => 1040 + nr,                   // red light 1-8
-  dotsCountDown: 1049,
   endEnabled: 1050, endHour: 1051, endMinute: 1052, endSecond: 1053,
   countDown: 1054,
   micTimer: 1094,

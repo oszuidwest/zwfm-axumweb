@@ -4,12 +4,11 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 #empty:not([hidden]) + #panels { display: none; }
 #panels { --scale: 1; flex: 1 0 auto; display: flex; justify-content: center; align-items: center; gap: 2px; padding: 8px; }
 .panel {
-  flex: none; position: relative; height: calc(1024px * var(--scale));
+  flex: none; position: relative; width: calc(1px * var(--width) * var(--scale)); height: calc(1024px * var(--scale));
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .fbp { --width: 392; }                         /* the empty edges of the console panel are cut off */
 .crm { --width: 246; }
-.drawn { width: calc(1px * var(--width) * var(--scale)); }
 .plate {
   position: absolute; left: 0; top: 0; width: calc(1px * var(--width)); height: 1024px; overflow: hidden;
   transform: scale(var(--scale)); transform-origin: 0 0;
@@ -18,21 +17,18 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .body { position: absolute; inset: 0; }
 .fbp .body { left: -50px; }
-.body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial) { position: absolute; }
-.panel-head { display: flex; align-items: center; justify-content: space-between; }
-.plate .panel-head { position: absolute; z-index: 1; inset: 26px 11px auto; height: 28px; }
+.body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial, .level, .mark) { position: absolute; }
+.panel-head { position: absolute; z-index: 1; inset: 26px 11px auto; height: 28px; display: flex; align-items: center; justify-content: space-between; }
 .crm .panel-head { inset-inline: 20px; }
-.panel h2 { margin: 0; font-size: 12px; line-height: 16px; font-weight: 500; }
-.plate h2 { font-size: 15px; line-height: 20px; font-weight: bold; }
-.stale-tag { display: none; padding: 0 8px; font-size: 12px; line-height: 20px; border-radius: 4px; background: #a3261e; color: #fff; }
-.plate .stale-tag { font-size: 15px; line-height: 26px; }
+.panel h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: bold; }
+.stale-tag { display: none; padding: 0 8px; font-size: 15px; line-height: 26px; border-radius: 4px; background: #a3261e; color: #fff; }
 .plate p { inset: 0; margin: auto; width: 240px; height: 60px; text-align: center; text-wrap: balance; font-size: 17px; line-height: 24px; font-weight: normal; }
 .fbp p { left: 50px; }
 .crm p { width: 180px; height: 96px; }
 
 /* Old values: grey and pale, with a tag on every panel */
 [data-conn="lost"] .stale-tag { display: block; }
-[data-conn="lost"] .panel:not(.drawn) > :not(.panel-head), [data-conn="lost"] .body { filter: grayscale(1); opacity: .4; }
+[data-conn="lost"] .body { filter: grayscale(1); opacity: .4; }
 
 /* The drawing */
 .defs { position: absolute; width: 0; height: 0; }
@@ -77,7 +73,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 .step.down { background: rgba(0, 0, 0, .2); }
 .cap.down { background: rgba(255, 255, 255, .25); }
 
-.leds { margin: 0; padding: 0; list-style: none; }
+.leds, .reds { margin: 0; padding: 0; list-style: none; }
 .leds span { position: absolute; left: 11px; top: -2px; line-height: 13px; white-space: nowrap; transform: scaleX(var(--squeeze, 1)); transform-origin: 0 0; }
 .led { border-radius: 5px; border: 1px solid #77787a; background: #303134; }
 .led.on { background: #2cf05a; border-color: #17833a; }
@@ -101,53 +97,21 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 .hand::before { content: ""; position: absolute; inset: 0; border-radius: 16px; }
 .dial .hand::after { content: ""; position: absolute; left: 15px; top: 4px; width: 2px; height: 9px; background: #f2f2f2; }
 
-/* Meter panel: a dark screen next to the light panels */
-.meters {
-  --card: #19191b;
-  --line: rgba(237, 237, 237, .12);
-  --ink: #ededed;
-  --ink-2: #a1a1a6;
-  --muted: #85858b;
-  --focus: #6b96f5;
-  width: 320px; min-width: 0; min-height: 552px;  /* its content does not get smaller with the scale */
-  display: flex; flex-direction: column; gap: 12px; padding: 0 8px 8px;
-  background: var(--card); color: var(--ink); border-radius: 3px;
+/* Meter panel: the levels are light in the slots of the drawing */
+.sign {                                        /* dark glass with a light behind it */
+  display: grid; place-items: center; border-radius: 5px; background: #111216; color: #3c3d43;
+  font-size: 24px; font-style: normal; letter-spacing: 2px; box-shadow: inset 0 2px 5px #000;
 }
-.meters .panel-head { flex: none; height: 28px; margin-bottom: -8px; }
-.meters.empty p { margin: auto; max-width: 24ch; text-align: center; text-wrap: balance; color: var(--ink-2); }
-.sign { height: 48px; display: grid; place-items: center; font-size: 20px; font-weight: 500; border-radius: 8px; border: 1px solid var(--line); color: var(--muted); }
-.sign.on { background: var(--red); border-color: var(--red); color: #fff; }
-.reds { margin: 4px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; }
-.reds li { position: relative; height: 28px; display: grid; place-items: center; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); font-variant-numeric: tabular-nums; }
-.reds li.on { background: var(--red); border-color: var(--red); color: #fff; }
-.clock-row { display: grid; grid-template-columns: 152px minmax(0, 1fr); gap: 16px; align-items: center; }
-.clock svg { display: block; width: 100%; }
-.clock circle { fill: #38383c; }
-.clock circle.on { fill: var(--ink); }
-.clock text { font-family: var(--mono); text-anchor: middle; fill: var(--ink); }
-.clock .hm { font-size: 24px; }
-.clock .s { font-size: 13px; fill: var(--ink-2); }
-.facts { margin: 0; display: grid; gap: 8px; }
-.facts dt { font-size: 12px; line-height: 16px; color: var(--ink-2); }
-.facts dd { margin: 0; font: 16px/20px var(--mono); font-variant-numeric: tabular-nums; }
-.stereo-row { flex: 1; min-height: 240px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
-.stereo { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-.pair { flex: 1; display: grid; grid-template-columns: 14px minmax(0, 1fr) 14px; }
-.level {
-  position: relative; overflow: hidden; border-radius: 2px;
-  background: linear-gradient(to top, #35a955 0 55%, var(--yellow) 55% 85%, var(--red) 85%);
+.sign.on { background: radial-gradient(#ff4a40, #e01f17); color: #fff; box-shadow: inset 0 0 0 1px #8f1d18; }
+.lcd.clock { grid-template-rows: 16px 33px; text-align: center; }
+.clock span + span { font-size: 31px; line-height: 33px; }
+.level {                                       /* the light is narrower than its cover, so no color shows along the edge */
+  overflow: hidden; border-radius: 4px;
+  background: #0b0b0c linear-gradient(to top, #2cf05a 0 55%, #ffd33d 55% 85%, #ff2b23 85%) center / 8px 100% no-repeat;
 }
-.level::after { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(to top, transparent 0 3px, var(--card) 3px 4px); }
-.cover { position: absolute; inset: 0; background: #29292c; transform-origin: top; will-change: transform; }
+.cover { position: absolute; inset: 0; background: #0b0b0c; transform-origin: top; will-change: transform; }
 .peak { position: absolute; inset: 2px 0 0; border-bottom: 2px solid #fff; opacity: 0; will-change: transform; }
-.scale { position: relative; }
-.scale span { position: absolute; left: 0; right: 0; transform: translateY(50%); text-align: center; font-size: 10px; line-height: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
-.scale span:last-child { transform: translateY(100%); }
-.phase { position: relative; height: 12px; border-radius: 2px; background: linear-gradient(to right, #57231f 50%, #1d4a2a 50%); overflow: hidden; }
-.phase.none { visibility: hidden; }
-.phase .hand { position: absolute; inset: 0 3px 0 0; border-left: 3px solid var(--ink); }
-.names { display: grid; grid-template-rows: 16px 16px; font: 11px/16px var(--mono); }
-.names span { text-align: center; overflow: hidden; white-space: nowrap; }
-.names span + span { color: var(--ink-2); }
+.mark { border-radius: 3px; background: #2cf05a; }
+.mark.out { background: #ff2b23; }
 [data-conn="lost"] .level .cover { transform: none !important; }
 [data-conn="lost"] .level .peak { opacity: 0 !important; }
