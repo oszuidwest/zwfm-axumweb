@@ -101,7 +101,7 @@
     bar(unit, store, n, m.left, x - 28, y + 84, h);
     bar(unit, store, n, m.right, x + 28, y + 84, h);
     if (m.phase) {
-      const p = { mark: place(el("div", "mark", place(el("div", "phase", unit), x - 35, y + h + 115.5, 70, 5)), 0, 0, 9, 5), target: 0, value: null };
+      const p = { mark: place(el("div", "mark", unit), x - 35, y + h + 115.5, 9, 5), target: 0, value: null };
       store.watch(n, m.phase, v => { if (v === undefined || (v >= 0 && v <= 2)) p.target = v ?? 0; });
       phases.push(p);
     }

@@ -675,7 +675,7 @@ const parts = {
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
         await p.evaluate(() => { for (const n of Axum.sim.meterPanels) for (const [o, v] of [["endEnabled", 1], ["micTimer", 1], ["countDown", 30]]) Axum.sim.set(n, Axum.METER[o], v); });
         await p.waitForTimeout(50);
-        const times = await p.evaluate(() => [...document.querySelectorAll(".meters:not([hidden])")].map(e => [e.textContent, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
+        const times = await p.evaluate(() => [...document.querySelectorAll(".meters:not([hidden])")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
         await p.shot(width + query.replace(/[&=#,]/g, "-"));
         await p.context().close();

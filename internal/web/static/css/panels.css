@@ -17,7 +17,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .body { position: absolute; inset: 0; }
 .fbp .body { left: calc(-1 * var(--cut)); }
-.body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial, .level, .phase, .mark) { position: absolute; }
+.body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial, .level, .mark) { position: absolute; }
 .panel-head { position: absolute; z-index: 1; inset: 26px 11px auto; height: 28px; display: flex; align-items: center; justify-content: space-between; }
 .crm .panel-head { inset-inline: 20px; }
 .panel h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: bold; }
