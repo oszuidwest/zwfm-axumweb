@@ -76,17 +76,13 @@ const demoID = "demo"
 // other people are invented.
 func NewDemo() *Gate {
 	now := time.Now()
-	d := &Data{Settings: Settings{Station: "Radio Example"}, Users: []User{
-		{ID: demoID, Name: "Demo", Email: "demo@example.org", LastLogin: now},
-		{ID: "robin", Name: "Robin Example", Email: "robin@example.org", Role: Manage, LastLogin: now.Add(-20 * time.Minute)},
-		{ID: "sam", Name: "Sam Example", Email: "sam@example.org", Role: Operate, LastLogin: now.Add(-3 * time.Hour)},
-		{ID: "alex", Name: "Alex Example", Email: "alex@example.org", Role: Watch, LastLogin: now.Add(-50 * time.Hour)},
-	}}
-	for _, u := range d.Users {
-		d.Logins = append(d.Logins, Login{u.LastLogin, u.Name, u.Email})
-	}
 	s := &Store{admin: demoID}
-	s.data.Store(d)
+	s.data.Store(&Data{Settings: Settings{Station: "Radio Example"}})
+	// Without a file these cannot fail.
+	_ = s.login("alex", "Alex Example", "alex@example.org", now.Add(-50*time.Hour))
+	_ = s.login("sam", "Sam Example", "sam@example.org", now.Add(-3*time.Hour))
+	_ = s.login(demoID, "Demo", "demo@example.org", now)
+	_ = s.Set(demoID, "people/sam/role", "operate")
 	return &Gate{demo: true, store: s}
 }
 
@@ -96,22 +92,24 @@ func (g *Gate) Demo() bool { return g.demo }
 // Store returns the users and settings.
 func (g *Gate) Store() *Store { return g.store }
 
-// local reports whether the browser is on this computer and came without https. Every
-// other browser comes through a proxy with https: Microsoft sends nobody back to
+// scheme returns how the browser reached the page: with http when it is on this computer
+// itself, and else with https through a proxy, because Microsoft sends nobody back to
 // another address without it.
-func local(r *http.Request) bool {
+func scheme(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		host = r.Host
 	}
-	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
-	return host == "localhost" || err == nil && ip.IsLoopback()
+	if ip, err := netip.ParseAddr(strings.Trim(host, "[]")); host == "localhost" || err == nil && ip.IsLoopback() {
+		return "http"
+	}
+	return "https"
 }
 
 // cookie returns the full name of a cookie. The prefix stops other sites of the same
 // domain from setting it.
 func cookie(r *http.Request, name string) string {
-	if local(r) {
+	if scheme(r) == "http" {
 		return "axumweb-" + name
 	}
 	return "__Host-axumweb-" + name
@@ -122,7 +120,7 @@ func cookie(r *http.Request, name string) string {
 func setCookie(w http.ResponseWriter, r *http.Request, name, value string, age time.Duration) {
 	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is only off on this computer itself
 		Name: cookie(r, name), Value: value, Path: "/", MaxAge: int(age.Seconds()),
-		HttpOnly: true, Secure: !local(r), SameSite: http.SameSiteLaxMode, // Strict would lose it on the way back from Microsoft
+		HttpOnly: true, Secure: scheme(r) == "https", SameSite: http.SameSiteLaxMode, // Strict would lose it on the way back from Microsoft
 	})
 }
 
@@ -176,14 +174,9 @@ func (g *Gate) Logout(w http.ResponseWriter, r *http.Request) {
 }
 
 // redirectURI returns where Microsoft sends the browser back to: the name under which
-// the browser reached this page. Microsoft only accepts an address that is registered
-// with the application, so that list decides under which names people can log in.
-func redirectURI(r *http.Request) string {
-	if local(r) {
-		return "http://" + r.Host + "/login/callback"
-	}
-	return "https://" + r.Host + "/login/callback"
-}
+// the browser reached this page. Microsoft only accepts the addresses registered with
+// the application, so that list decides under which names people can log in.
+func redirectURI(r *http.Request) string { return scheme(r) + "://" + r.Host + "/login/callback" }
 
 // attempt is one login under way. It is in a cookie, so only the browser that began can finish.
 type attempt struct{ state, nonce, verifier string }

@@ -478,9 +478,9 @@ const parts = {
     const p = await open("manage", { base: program.address, locale: "nl-NL" });
     const posts = [];
     p.on("request", r => { if (r.method() === "POST") posts.push([new URL(r.url()).pathname, r.postData()]); });
-    const role = who => `form[id="people/${who}/role"]`, first = p.locator(".manage ul li").first();
+    const role = who => `form[id="people/${who}/role"]`, first = p.locator(".manage ul li", { hasText: "demo@example.org" });
     const press = async selector => { const loaded = p.waitForEvent("load"); await (selector ? p.click(selector) : p.keyboard.press("Enter")); await loaded; };
-    check("in Dutch: the people, what they may and when they logged in", await p.innerText("h1") === "Beheer" && await p.locator(".manage ul li").count() === 4
+    check("in Dutch: the people, what they may and when they logged in", await p.innerText("h1") === "Beheer" && await p.locator(".manage ul li").count() === 3
       && await p.innerText(role("sam") + ' [aria-pressed="true"]') === "bedienen" && /^\d+ \S+ \d{4}/.test(await p.innerText("ol time >> nth=0")), await p.innerText("ol time >> nth=0"));
     check("the first manager has no buttons", await first.locator("button").count() === 0 && /Eerste beheerder/.test(await first.innerText()));
     check("the demo has its console from the program: no address to fill in", await p.locator("#console").count() === 0 && await p.locator("#station").count() === 1);

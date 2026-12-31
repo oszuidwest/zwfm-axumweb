@@ -174,18 +174,6 @@ func (s *Store) Data() Data {
 // Settings returns the settings.
 func (s *Store) Settings() Settings { return s.data.Load().Settings }
 
-// manage applies a change of a manager. Whether by is one is decided here, in the same
-// step as the change: a request that was under way when the role was taken away, or
-// that races with it, finds the role gone.
-func (s *Store) manage(by string, f func(*Data) error) error {
-	return s.change(func(d *Data) error {
-		if u, ok := s.find(d, by); !ok || u.Role != Manage {
-			return ErrForbidden
-		}
-		return f(d)
-	})
-}
-
 // validConsole reports whether an address is a name or an IP address, with or without
 // the UDP port of the gateway.
 func validConsole(address string) bool {
@@ -197,47 +185,43 @@ func validConsole(address string) bool {
 	return err == nil && hostPattern.MatchString(host)
 }
 
-// SetSetting lets a manager change one setting: "console", "station" or "color".
-func (s *Store) SetSetting(by, name, value string) error {
+// Set lets a manager change one value. Its name says which: "settings/console",
+// "settings/station", "settings/color", "people/<id>/role" or "people/<id>/blocked".
+// Whether by is a manager is decided here, in the same step as the change: a request
+// that was under way when the role was taken away, or that races with it, finds it gone.
+func (s *Store) Set(by, name, value string) error {
 	value = strings.TrimSpace(value)
-	return s.manage(by, func(d *Data) error {
+	return s.change(func(d *Data) error {
+		if u, ok := s.find(d, by); !ok || u.Role != Manage {
+			return ErrForbidden
+		}
 		ok := false
-		switch n := &d.Settings; name {
-		case "console":
-			n.Console, ok = value, value == "" || validConsole(value)
-		case "station":
-			n.Station, ok = value, len([]rune(value)) <= maxStation
-		case "color":
-			n.Color, ok = value, colorPattern.MatchString(value)
+		switch kind, rest, _ := strings.Cut(name, "/"); kind {
+		case "settings":
+			switch rest {
+			case "console":
+				d.Settings.Console, ok = value, value == "" || validConsole(value)
+			case "station":
+				d.Settings.Station, ok = value, len([]rune(value)) <= maxStation
+			case "color":
+				d.Settings.Color, ok = value, colorPattern.MatchString(value)
+			}
+		case "people":
+			id, what, _ := strings.Cut(rest, "/")
+			i := byID(d, id)
+			if i < 0 || id == s.admin { // not the first manager, so there is always one
+				break
+			}
+			switch what {
+			case "role":
+				d.Users[i].Role, ok = Role(value), slices.Contains(Roles, Role(value))
+			case "blocked":
+				d.Users[i].Blocked, ok = value == "true", value == "true" || value == "false"
+			}
 		}
 		if !ok {
 			return ErrInvalid
 		}
-		return nil
-	})
-}
-
-// SetRole lets a manager change what somebody may do.
-func (s *Store) SetRole(by, id string, role Role) error {
-	if !slices.Contains(Roles, role) {
-		return ErrInvalid
-	}
-	return s.person(by, id, func(u *User) { u.Role = role })
-}
-
-// SetBlocked lets a manager block somebody, or lift that.
-func (s *Store) SetBlocked(by, id string, blocked bool) error {
-	return s.person(by, id, func(u *User) { u.Blocked = blocked })
-}
-
-// person lets a manager change somebody. Not the first manager, so there is always one.
-func (s *Store) person(by, id string, f func(*User)) error {
-	return s.manage(by, func(d *Data) error {
-		i := byID(d, id)
-		if i < 0 || id == s.admin {
-			return ErrInvalid
-		}
-		f(&d.Users[i])
 		return nil
 	})
 }

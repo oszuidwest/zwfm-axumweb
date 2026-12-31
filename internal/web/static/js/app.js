@@ -64,7 +64,6 @@
       closeDialog();
       render();
     },
-    onLogin() { location.replace("/login"); },   // not or no longer logged in
   };
 
   function onStatus(msg) {

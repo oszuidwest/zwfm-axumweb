@@ -20,14 +20,10 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 )
 
-// static holds the files that are served as they are, pages the ones that the program
-// fills in.
-//
 //go:embed static pages
-var embedded embed.FS
+var embedded embed.FS // static is served as it is, the program fills in the pages
 
-// statusLogin closes the connection of somebody who is not or no longer logged in. The
-// page then goes to the login.
+// statusLogin closes the connection of somebody who is not logged in, or no longer.
 const statusLogin websocket.StatusCode = 4401
 
 // Labels holds the button texts by panel number and object.

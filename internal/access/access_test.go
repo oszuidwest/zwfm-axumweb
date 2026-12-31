@@ -101,6 +101,14 @@ func (s *site) enter(t *testing.T, p entra.Person) (c *http.Client, page string)
 	return c, get(t, c, s.url+"/login/start")
 }
 
+// set changes a value as the first manager.
+func (s *site) set(t *testing.T, name, value string) {
+	t.Helper()
+	if err := s.store.Set(boss.ID, name, value); err != nil {
+		t.Fatalf("%s to %q: %v", name, value, err)
+	}
+}
+
 func want(t *testing.T, what, got, want string) {
 	t.Helper()
 	if got != want {
@@ -116,23 +124,9 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	c, page := s.enter(t, viewer)
 	want(t, "somebody new", page, "Viewer watch")
 
-	if err := s.store.SetRole(boss.ID, viewer.ID, Operate); err != nil {
-		t.Fatal(err)
-	}
+	s.set(t, "people/id-viewer/role", "operate")
 	want(t, "new role, same session", get(t, c, s.url), "Viewer operate")
-	for name, err := range map[string]error{
-		"first manager":          s.store.SetRole(boss.ID, boss.ID, Watch),
-		"first manager, blocked": s.store.SetBlocked(boss.ID, boss.ID, true),
-		"unknown role":           s.store.SetRole(boss.ID, viewer.ID, "owner"),
-		"unknown person":         s.store.SetRole(boss.ID, "id-nobody", Watch),
-	} {
-		if !errors.Is(err, ErrInvalid) {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	s.set(t, "people/id-viewer/blocked", "true")
 	want(t, "blocked, same session", get(t, c, s.url), "")
 	_, page = s.enter(t, viewer)
 	want(t, "blocked, new login", page, "problem blocked")
@@ -160,9 +154,7 @@ func TestFirstManagerChanges(t *testing.T) {
 	s := open(t)
 	s.enter(t, boss)
 	s.enter(t, viewer)
-	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	s.set(t, "people/id-viewer/blocked", "true")
 	other, err := Open(s.file, viewer.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +164,7 @@ func TestFirstManagerChanges(t *testing.T) {
 			t.Errorf("%s is %+v, want the role %s", id, u, want)
 		}
 	}
-	if err := other.SetRole(viewer.ID, boss.ID, Operate); err != nil {
+	if err := other.Set(viewer.ID, "people/id-boss/role", "operate"); err != nil {
 		t.Errorf("former first manager cannot be changed: %v", err)
 	}
 
@@ -318,54 +310,52 @@ func TestAddressOfThePage(t *testing.T) {
 	}
 }
 
-func TestSettings(t *testing.T) {
+// A manager changes one value at a time, and only a value that can be right.
+func TestSet(t *testing.T) {
 	t.Parallel()
-	file := filepath.Join(t.TempDir(), "data.json")
-	s, err := Open(file, boss.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.login(boss.ID, boss.Name, boss.Account, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	s := open(t)
+	s.enter(t, boss)
+	s.enter(t, viewer)
 	for _, bad := range [][2]string{
-		{"console", "http://192.0.2.1"}, {"console", "192.0.2.1/x"}, {"console", "a b"}, {"console", "192.0.2.1:65536"},
-		{"console", "192.0.2.1:"}, {"console", ":34848"}, {"console", "192.0.2.1:1:2"},
-		{"color", "red"}, {"color", "#12345"}, {"color", "#1F56C8"}, {"color", ""},
-		{"station", strings.Repeat("x", 41)}, {"users", "x"}, {"", "x"},
+		{"settings/console", "http://192.0.2.1"}, {"settings/console", "192.0.2.1/x"}, {"settings/console", "a b"},
+		{"settings/console", "192.0.2.1:65536"}, {"settings/console", "192.0.2.1:"}, {"settings/console", ":34848"},
+		{"settings/color", "red"}, {"settings/color", "#12345"}, {"settings/color", "#1F56C8"}, {"settings/color", ""},
+		{"settings/station", strings.Repeat("x", 41)}, {"settings/users", "x"}, {"settings", "x"}, {"", "x"},
+		{"people/id-viewer/role", "owner"}, {"people/id-viewer/blocked", "yes"}, {"people/id-viewer/name", "x"},
+		{"people/id-nobody/role", "watch"}, {"people/id-boss/role", "watch"}, {"people/id-boss/blocked", "true"},
 	} {
-		if err := s.SetSetting(boss.ID, bad[0], bad[1]); !errors.Is(err, ErrInvalid) {
+		if err := s.store.Set(boss.ID, bad[0], bad[1]); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%v: %v", bad, err)
 		}
 	}
-	if got := s.Settings(); got != (Settings{}) {
-		t.Errorf("a refused value changed the settings to %+v", got)
+	if d := s.store.Data(); d.Settings != (Settings{}) || d.Users[1].Role != Watch || d.Users[1].Blocked {
+		t.Errorf("a refused value changed something: %+v", d)
 	}
-	for _, good := range [][2]string{
-		{"console", "192.0.2.1:65535"}, {"console", "axum.example.org"}, {"console", ""}, {"console", " 192.0.2.1 "},
-		{"color", "#1f56c8"}, {"station", "Radio Één"},
-	} {
-		if err := s.SetSetting(boss.ID, good[0], good[1]); err != nil {
-			t.Errorf("%v: %v", good, err)
-		}
-	}
-	again, err := Open(file, boss.ID)
+	s.set(t, "settings/console", "192.0.2.1:65535")
+	s.set(t, "settings/console", "axum.example.org")
+	s.set(t, "settings/console", "")
+	s.set(t, "settings/console", " 192.0.2.1 ")
+	s.set(t, "settings/color", "#1f56c8")
+	s.set(t, "settings/station", "Radio Één")
+	s.set(t, "people/id-viewer/blocked", "true")
+	s.set(t, "people/id-viewer/role", "manage")
+	again, err := Open(s.file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := again.Settings(); got != (Settings{"192.0.2.1", "Radio Één", "#1f56c8"}) {
-		t.Errorf("in the file: %+v", got)
+	if d := again.Data(); d.Settings != (Settings{"192.0.2.1", "Radio Één", "#1f56c8"}) || d.Users[1].Role != Manage || !d.Users[1].Blocked {
+		t.Errorf("in the file: %+v", d)
 	}
 
 	// What cannot be saved does not change either.
-	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
+	if err := os.RemoveAll(filepath.Dir(s.file)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSetting(boss.ID, "station", "Lost"); err == nil || errors.Is(err, ErrInvalid) {
+	if err := s.store.Set(boss.ID, "settings/station", "Lost"); err == nil || errors.Is(err, ErrInvalid) {
 		t.Errorf("without a folder: %v", err)
 	}
-	want(t, "station", s.Settings().Station, "Radio Één")
-	if _, err := Open(file, boss.ID); err == nil {
+	want(t, "station", s.store.Settings().Station, "Radio Één")
+	if _, err := Open(s.file, boss.ID); err == nil {
 		t.Error("starts without a folder")
 	}
 }
@@ -376,48 +366,36 @@ func TestOnlyAManagerChanges(t *testing.T) {
 	s := open(t)
 	s.enter(t, boss)
 	s.enter(t, viewer)
-	changes := func(by string) []error {
-		return []error{
-			s.store.SetSetting(by, "station", "Mine"), s.store.SetRole(by, viewer.ID, Manage), s.store.SetBlocked(by, viewer.ID, false),
-		}
-	}
+	const role = "people/id-viewer/role"
 	refused := func(who, by string) {
 		t.Helper()
-		for i, err := range changes(by) {
-			if !errors.Is(err, ErrForbidden) {
-				t.Errorf("%s, change %d: %v", who, i, err)
+		for name, value := range map[string]string{"settings/station": "Mine", role: "manage", "people/id-viewer/blocked": "false", "nonsense": ""} {
+			if err := s.store.Set(by, name, value); !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s, %s: %v", who, name, err)
 			}
 		}
 	}
 	refused("a viewer", viewer.ID)
 	refused("a stranger", "id-nobody")
 	refused("nobody", "")
-	if err := s.store.SetRole(boss.ID, viewer.ID, Manage); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.store.SetSetting(viewer.ID, "station", "Radio"); err != nil {
+	s.set(t, role, "manage")
+	if err := s.store.Set(viewer.ID, "settings/station", "Radio"); err != nil {
 		t.Errorf("a new manager: %v", err)
 	}
-	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
-		t.Fatal(err)
-	}
+	s.set(t, "people/id-viewer/blocked", "true")
 	refused("a blocked manager", viewer.ID)
+	s.set(t, "people/id-viewer/blocked", "false")
 
-	// Somebody who loses the role while asking for it again and again does not get it back.
-	if err := errors.Join(s.store.SetBlocked(boss.ID, viewer.ID, false), s.store.SetRole(boss.ID, viewer.ID, Manage)); err != nil {
-		t.Fatal(err)
-	}
+	// Somebody who keeps asking for the role while it is taken away does not get it back.
 	var wg sync.WaitGroup
 	for range 4 {
 		wg.Go(func() {
 			for range 200 {
-				_ = s.store.SetRole(viewer.ID, viewer.ID, Manage)
+				_ = s.store.Set(viewer.ID, role, "manage")
 			}
 		})
 	}
-	if err := s.store.SetRole(boss.ID, viewer.ID, Watch); err != nil {
-		t.Fatal(err)
-	}
+	s.set(t, role, "watch")
 	wg.Wait()
 	refused("a former manager", viewer.ID)
 	want(t, "station", s.store.Settings().Station, "Radio")

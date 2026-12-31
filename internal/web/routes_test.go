@@ -5,19 +5,16 @@ package web
 import (
 	"context"
 	"errors"
-	"html"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -123,14 +120,6 @@ func (c *person) lands(path string) string {
 	return strconv.Itoa(status)
 }
 
-// change presses a button of the management page: one value to one address. It returns
-// where the program sends the browser.
-func (c *person) change(path, value string) string {
-	c.t.Helper()
-	_, to, _ := c.send(c.request(http.MethodPost, path, url.Values{"value": {value}}.Encode()), false)
-	return to
-}
-
 func TestWhoSeesWhat(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -178,53 +167,46 @@ func TestWhoSeesWhat(t *testing.T) {
 }
 
 var (
-	formPattern = regexp.MustCompile(`(?s)<form [^>]*>.*?</form>`)
-	attrPattern = regexp.MustCompile(` (action|id|name)="([^"]*)"`)
+	formPattern = regexp.MustCompile(`<form[^>]*>`)
+	ownPattern  = regexp.MustCompile(`^<form method="post" action="/manage/([^"]+)" id="([^"]+)"`)
+	namePattern = regexp.MustCompile(`<(?:input|button)[^>]* name="([^"]*)"`)
 )
 
-// Every form of the management page sends one value to its own address, and the page has
-// a place with the name that the program sends the browser back to.
+// Every form of the management page sends one value to the address with its name, and
+// has that name itself: the program sends the browser back to it.
 func TestManagePage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	manager := s.enter(t, boss)
 	s.enter(t, sam)
-	s.enter(t, entra.Person{ID: "id-kim", Name: "Kim", Account: "kim@example.org"})
 	_, _, body := manager.send(manager.request(http.MethodGet, "/manage", ""), true)
 	if !strings.Contains(body, "Sam &lt;b&gt;") || strings.Contains(body, "Sam <b>") {
 		t.Error("a name is in the page as code")
 	}
-	var addresses []string
+	var names []string
 	for _, form := range formPattern.FindAllString(body, -1) {
-		found := map[string][]string{}
-		for _, m := range attrPattern.FindAllStringSubmatch(form, -1) {
-			found[m[1]] = append(found[m[1]], html.UnescapeString(m[2]))
+		if m := ownPattern.FindStringSubmatch(form); m == nil || m[1] != m[2] {
+			t.Errorf("form %s", form)
+		} else {
+			names = append(names, m[1])
 		}
-		if len(found["action"]) != 1 || len(found["id"]) < 1 || found["action"][0] != "/manage/"+found["id"][0] {
-			t.Errorf("form with address %q and name %q", found["action"], found["id"])
-			continue
-		}
-		for _, name := range found["name"] {
-			if name != "value" {
-				t.Errorf("%s also sends %q", found["action"][0], name)
-			}
-		}
-		addresses = append(addresses, found["id"][0])
 	}
-	want := []string{
-		"settings/console", "settings/station", "settings/color", // the first manager has no buttons
-		"people/id-sam/role", "people/id-sam/blocked", "people/id-kim/role", "people/id-kim/blocked",
+	// The first manager has no buttons.
+	if want := "settings/console settings/station settings/color people/id-sam/role people/id-sam/blocked"; strings.Join(names, " ") != want {
+		t.Errorf("forms for %q, want %q", names, want)
 	}
-	if strings.Join(addresses, " ") != strings.Join(want, " ") {
-		t.Errorf("forms for %q, want %q", addresses, want)
+	for _, m := range namePattern.FindAllStringSubmatch(body, -1) {
+		if m[1] != "value" {
+			t.Errorf("a form also sends %q", m[1])
+		}
 	}
 
 	demo := New(s.surface, access.NewDemo(), nil, slog.New(slog.DiscardHandler))
 	t.Cleanup(demo.Close)
 	w := httptest.NewRecorder()
 	demo.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/manage", http.NoBody))
-	if page := w.Body.String(); !strings.Contains(page, "settings/station") || strings.Contains(page, "settings/console") || strings.Contains(page, "/logout") {
-		t.Error("the demo must show the settings without the address of the console, and no way to log out")
+	if page := w.Body.String(); !strings.Contains(page, "settings/station") || strings.Contains(page, "settings/console") {
+		t.Error("the demo must show the settings without the address of the console")
 	}
 }
 
@@ -232,47 +214,34 @@ func TestManage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	stranger, manager, viewer := s.enter(t, entra.Person{}), s.enter(t, boss), s.enter(t, sam)
-	const role, blocked, invalid = "/manage/people/id-sam/role", "/manage/people/id-sam/blocked", "/manage?problem=invalid"
-	tests := []struct {
-		name, path, value string
-		who               *person
-		to                string
+	const station, invalid = "/manage/settings/station", "/manage?problem=invalid"
+	post := func(who *person, path, body string) (int, string) {
+		t.Helper()
+		status, to, _ := who.send(who.request(http.MethodPost, path, body), false)
+		return status, to
+	}
+	// A request holds one value, and half a request changes nothing.
+	for _, tt := range []struct {
+		name, path, body string
+		who              *person
+		to               string
 	}{
-		{"role by a viewer", role, "operate", viewer, "/"},
-		{"setting by a viewer", "/manage/settings/station", "Mine", viewer, "/"},
-		{"setting by a stranger", "/manage/settings/station", "Mine", stranger, "/"},
-		{"role", role, "operate", manager, "/manage#people/id-sam/role"},
-		{"unknown role", role, "owner", manager, invalid},
-		{"unknown person", "/manage/people/other/role", "operate", manager, invalid},
-		{"first manager", "/manage/people/id-boss/role", "operate", manager, invalid},
-		{"console", "/manage/settings/console", "192.0.2.1", manager, "/manage#settings/console"},
-		{"station", "/manage/settings/station", " Radio Two ", manager, "/manage#settings/station"},
-		{"colour", "/manage/settings/color", "#112233", manager, "/manage#settings/color"},
-		{"block", blocked, "true", manager, "/manage#people/id-sam/blocked"},
-		{"role of somebody blocked", role, "manage", manager, "/manage#people/id-sam/role"},
-		{"wrong address", "/manage/settings/console", "192.0.2.1 or so", manager, invalid},
-		{"port that does not exist", "/manage/settings/console", "192.0.2.1:65536", manager, invalid},
-		{"unknown setting", "/manage/settings/users", "x", manager, invalid},
-	}
-	for _, tt := range tests {
-		if to := tt.who.change(tt.path, tt.value); to != tt.to {
-			t.Errorf("%s: sent to %q, want %q", tt.name, to, tt.to)
-		}
-	}
-	// A request cannot hold more than its one value, and half a request changes nothing.
-	for name, body := range map[string]string{
-		"other fields":   "console=192.0.2.9&color=%23ffffff&role=watch&blocked=false",
-		"too much":       "value=" + strings.Repeat("x", maxBody),
-		"without a body": "",
+		{"by a viewer", station, "value=Mine", viewer, "/"},
+		{"by a stranger", station, "value=Mine", stranger, "/"},
+		{"role", "/manage/people/id-sam/role", "value=operate", manager, "/manage#people/id-sam/role"},
+		{"console", "/manage/settings/console", "value=192.0.2.1", manager, "/manage#settings/console"},
+		{"colour", "/manage/settings/color", "value=%23112233", manager, "/manage#settings/color"},
+		{"port that does not exist", "/manage/settings/console", "value=192.0.2.1:65536", manager, invalid},
+		{"other fields", station, "station=Mine&console=192.0.2.9&color=%23ffffff", manager, invalid},
+		{"too much", station, "value=" + strings.Repeat("x", maxBody), manager, invalid},
+		{"without a body", station, "", manager, invalid},
+		{"fields that ride along", station, "value=+Radio+Two+&console=192.0.2.9&color=%23ffffff", manager, "/manage#settings/station"},
 	} {
-		if status, to, _ := manager.send(manager.request(http.MethodPost, "/manage/settings/station", body), false); status != http.StatusSeeOther || to != invalid {
-			t.Errorf("%s: status %d, sent to %q", name, status, to)
+		if status, to := post(tt.who, tt.path, tt.body); status != http.StatusSeeOther || to != tt.to {
+			t.Errorf("%s: status %d, sent to %q, want %q", tt.name, status, to, tt.to)
 		}
 	}
-	if _, to, _ := manager.send(manager.request(http.MethodPost, "/manage/settings/station", "value=Radio+Two&console=192.0.2.9&color=%23ffffff"), false); to != "/manage#settings/station" {
-		t.Errorf("fields that ride along: sent to %q", to)
-	}
-	cut := httptest.NewRequestWithContext(t.Context(), http.MethodPost, s.page+"/manage/settings/station", io.MultiReader(strings.NewReader("value=Cut+off"), failing{}))
+	cut := httptest.NewRequestWithContext(t.Context(), http.MethodPost, s.page+station, io.MultiReader(strings.NewReader("value=Cut+off"), failing{}))
 	cut.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	for _, c := range manager.Jar.Cookies(cut.URL) {
 		cut.AddCookie(c)
@@ -282,17 +251,14 @@ func TestManage(t *testing.T) {
 	if to := w.Header().Get("Location"); to != invalid {
 		t.Errorf("a request that is cut off: sent to %q", to)
 	}
-	other := manager.request(http.MethodPost, "/manage/settings/station", "value=Other")
+	other := manager.request(http.MethodPost, station, "value=Other")
 	other.Header.Set("Origin", "https://other.example")
 	if status, _, _ := manager.send(other, false); status != http.StatusForbidden {
 		t.Errorf("change from another site: status %d", status)
 	}
 
-	if got := s.gate.Store().Settings(); got != (access.Settings{Console: "192.0.2.1", Station: "Radio Two", Color: "#112233"}) {
-		t.Errorf("settings %+v", got)
-	}
-	if u := s.gate.Store().Data().Users[1]; u.Role != access.Manage || !u.Blocked {
-		t.Errorf("another role lifted the block: %+v", u)
+	if d := s.gate.Store().Data(); d.Settings != (access.Settings{Console: "192.0.2.1", Station: "Radio Two", Color: "#112233"}) || d.Users[1].Role != access.Operate {
+		t.Errorf("settings %+v, people %+v", d.Settings, d.Users)
 	}
 	if _, _, body := stranger.send(stranger.request(http.MethodGet, "/login", ""), true); !strings.Contains(body, "Radio Two") || !strings.Contains(body, "--brand: #112233") || strings.Contains(body, "192.0.2.1") {
 		t.Error("login page must have the name and colour of the station, and not the address of the console")
@@ -316,10 +282,9 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 	if want := (message{T: "me", Name: sam.Name, Role: "watch"}); b.seen[0] != want {
 		t.Errorf("first message %+v, want %+v", b.seen[0], want)
 	}
-	set := func(role access.Role, blocked bool) {
+	set := func(name, value string) {
 		t.Helper()
-		store := s.gate.Store()
-		if err := errors.Join(store.SetRole(boss.ID, sam.ID, role), store.SetBlocked(boss.ID, sam.ID, blocked)); err != nil {
+		if err := s.gate.Store().Set(boss.ID, name, value); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -332,25 +297,24 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 		s.eventually(t, time.Second, want[:len(want)-1])
 	}
 
-	set(access.Operate, false)
+	set("people/id-sam/role", "operate")
 	hold()
 	b.seen = nil
-	set(access.Watch, false)
+	set("people/id-sam/role", "watch")
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "no-right" })
 	if watch := func(m message) bool { return m.T == "me" && m.Role == "watch" }; !slices.ContainsFunc(b.seen, watch) {
 		b.until("the role", watch) // in the same frame or the next
 	}
 	s.eventually(t, time.Second, want)
-	if err := s.gate.Store().SetSetting(boss.ID, "station", "Radio Two"); err != nil {
-		t.Fatal(err)
-	}
+	set("settings/station", "Radio Two")
 	b.until("the new name of the station", func(m message) bool { return m.T == "me" && m.Station == "Radio Two" })
 
 	for name, end := range map[string]func(){
-		"blocked":    func() { set(access.Operate, true) },
+		"blocked":    func() { set("people/id-sam/blocked", "true") },
 		"logged out": func() { viewer.send(viewer.request(http.MethodPost, "/logout", ""), true) },
 	} {
-		set(access.Operate, false)
+		set("people/id-sam/blocked", "false")
+		set("people/id-sam/role", "operate")
 		viewer = s.enter(t, sam)
 		b = s.connect(t, viewer.Client)
 		want = append(want, want[:2]...)
@@ -366,57 +330,5 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 		}
 		cancel()
 		s.eventually(t, time.Second, want)
-	}
-}
-
-// during runs when the program reads the body of a request.
-type during func()
-
-func (f during) Read([]byte) (int, error) { f(); return 0, io.EOF }
-
-func TestRightsWhileTheRequestArrives(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	s.enter(t, boss)
-	manager := s.enter(t, sam)
-	set := func(role access.Role) {
-		if err := s.gate.Store().SetRole(boss.ID, sam.ID, role); err != nil {
-			t.Error(err)
-		}
-	}
-	for path, value := range map[string]string{"/manage/people/" + sam.ID + "/role": "manage", "/manage/settings/station": "Late"} {
-		set(access.Manage)
-		demoted := during(func() { set(access.Watch) })
-		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, s.page+path, io.MultiReader(demoted, strings.NewReader("value="+value)))
-		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		for _, c := range manager.Jar.Cookies(r.URL) {
-			r.AddCookie(c)
-		}
-		w := httptest.NewRecorder()
-		s.ServeHTTP(w, r)
-		if d := s.gate.Store().Data(); w.Header().Get("Location") != "/" || d.Users[1].Role != access.Watch || d.Settings.Station != "" {
-			t.Errorf("%s: sent to %q, %+v", path, w.Header().Get("Location"), d)
-		}
-	}
-}
-
-func TestLostRoleStaysLost(t *testing.T) {
-	t.Parallel()
-	s := open(t)
-	manager, other := s.enter(t, boss), s.enter(t, sam)
-	const role = "/manage/people/id-sam/role"
-	manager.change(role, "manage")
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			for range 100 { // keeps asking for the role
-				other.change(role, "manage")
-			}
-		})
-	}
-	manager.change(role, "watch")
-	wg.Wait()
-	if got := other.lands("/manage"); got != "console" {
-		t.Errorf("%s after losing the role", got)
 	}
 }

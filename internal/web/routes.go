@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 )
@@ -67,8 +66,8 @@ func (s *Server) routes() *http.ServeMux {
 		}
 	})
 
-	// For managers. A change holds one value and its address says which, so it cannot
-	// touch what the manager did not mean.
+	// For managers. A change is one value, sent to the address with its name, so it
+	// cannot touch what the manager did not mean.
 	mux.HandleFunc("GET /manage", func(w http.ResponseWriter, r *http.Request) {
 		if user, ok := s.gate.Check(s.gate.Token(r)); !ok || user.Role != access.Manage {
 			http.Redirect(w, r, "/", http.StatusSeeOther) // which sends a stranger on to the login
@@ -78,15 +77,7 @@ func (s *Server) routes() *http.ServeMux {
 			"Data": s.gate.Store().Data(), "Roles": access.Roles, "Demo": s.gate.Demo(), "Problem": r.URL.Query().Get("problem"),
 		})
 	})
-	mux.HandleFunc("POST /manage/settings/{name}", s.change(func(r *http.Request, by, value string) error {
-		return s.gate.Store().SetSetting(by, r.PathValue("name"), value)
-	}))
-	mux.HandleFunc("POST /manage/people/{id}/role", s.change(func(r *http.Request, by, value string) error {
-		return s.gate.Store().SetRole(by, r.PathValue("id"), access.Role(value))
-	}))
-	mux.HandleFunc("POST /manage/people/{id}/blocked", s.change(func(r *http.Request, by, value string) error {
-		return s.gate.Store().SetBlocked(by, r.PathValue("id"), value == "true")
-	}))
+	mux.HandleFunc("POST /manage/{name...}", s.change)
 	return mux
 }
 
@@ -110,26 +101,25 @@ func (s *Server) show(w http.ResponseWriter, page string, data any) {
 }
 
 // change handles one change of a manager and sends the browser back to the management
-// page, to the place of the change. The store decides whether by may change anything.
-func (s *Server) change(apply func(r *http.Request, by, value string) error) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		user, _ := s.gate.Check(s.gate.Token(r))
-		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-		err := access.ErrInvalid
-		if r.ParseForm() == nil && r.PostForm.Has("value") {
-			err = apply(r, user.ID, r.PostForm.Get("value"))
-		}
-		to := "/manage?problem=failed"
-		switch {
-		case err == nil:
-			to = (&url.URL{Path: "/manage", Fragment: strings.TrimPrefix(r.URL.Path, "/manage/")}).String()
-		case errors.Is(err, access.ErrForbidden):
-			to = "/" // which sends a stranger on to the login
-		case errors.Is(err, access.ErrInvalid):
-			to = "/manage?problem=invalid"
-		default:
-			s.log.Error("change not saved", "error", err)
-		}
-		http.Redirect(w, r, to, http.StatusSeeOther)
+// page, to the place of the change. The store decides whether this user may change anything.
+func (s *Server) change(w http.ResponseWriter, r *http.Request) {
+	user, _ := s.gate.Check(s.gate.Token(r))
+	name := r.PathValue("name")
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	err := access.ErrInvalid
+	if r.ParseForm() == nil && r.PostForm.Has("value") { // half a request is none
+		err = s.gate.Store().Set(user.ID, name, r.PostForm.Get("value"))
 	}
+	to := "/manage?problem=failed"
+	switch {
+	case err == nil:
+		to = (&url.URL{Path: "/manage", Fragment: name}).String()
+	case errors.Is(err, access.ErrForbidden):
+		to = "/" // which sends a stranger on to the login
+	case errors.Is(err, access.ErrInvalid):
+		to = "/manage?problem=invalid"
+	default:
+		s.log.Error("change not saved", "error", err)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
