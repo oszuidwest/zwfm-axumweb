@@ -9,21 +9,22 @@
   const when = text => format.format(new Date(text));
   const say = text => { $("message").textContent = text; };
 
+  const inputs = [...$("settings").querySelectorAll("input")];
   let held;                                    // the last answer
   async function ask(path = "", change) {
     const answer = await fetch("/api/manage" + path, change && { method: "PATCH", body: JSON.stringify(change) }).catch(() => null);
     if ([401, 403].includes(answer?.status)) return location.replace("/");   // logged out, or no manager
     if (answer?.ok) held = await answer.json();
-    if (held) show(held);                      // also after a refusal: the role that holds
-    if (answer?.ok && path === "/settings") $("settings").reset();
+    if (held) show(held, answer?.ok && path === "/settings");   // also after a refusal: the role that holds
     say(!answer?.ok ? Axum.sentence("save", answer?.status) : change ? t("saved") : "");
   }
 
-  function show({ settings, users, logins }) {
-    /* A field that somebody is changing keeps their text. */
-    $("console").defaultValue = settings.console;
-    $("station").defaultValue = settings.station;
-    $("color").defaultValue = settings.color || NO_COLOR;
+  function show({ settings, users, logins }, saved) {
+    for (const i of inputs) {
+      const value = settings[i.name] || (i.type === "color" ? NO_COLOR : "");
+      if (saved || i.value === i.defaultValue) i.value = value;   // a field that somebody is changing keeps their text
+      i.defaultValue = value;
+    }
     $("users").replaceChildren(...users.map(person));
     $("logins").replaceChildren(...logins.map(l => {
       const row = el("li");
@@ -59,7 +60,7 @@
   $("settings").onsubmit = event => {
     event.preventDefault();
     if (!held) return ask();
-    const changed = [...event.target.querySelectorAll("input")].filter(i => i.value !== i.defaultValue);
+    const changed = inputs.filter(i => i.value !== i.defaultValue);
     ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.type === "color" && i.value === NO_COLOR ? "" : i.value])));
   };
   document.onvisibilitychange = () => { if (!document.hidden) ask(); };   // somebody else may have logged in, in another tab

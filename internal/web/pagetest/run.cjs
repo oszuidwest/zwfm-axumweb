@@ -482,6 +482,11 @@ const parts = {
     check("another role keeps what was typed, and only that is sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Two" }]), sent);
     await p.locator("#users input").nth(1).check(); await p.waitForTimeout(100);
     check("blocking leaves the role alone", same(sent.pop(), ["/api/manage/users/b%2Fc", { blocked: true }]), sent);
+    await p.fill("#console", "192.0.2.99"); await p.fill("#console", "192.0.2.1");
+    data.settings.console = "192.0.2.2";       // by another manager
+    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await p.waitForTimeout(100);
+    await p.fill("#station", "Radio Three"); await p.click("#settings button"); await p.waitForTimeout(100);
+    check("a field put back as it was is not sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Three" }]) && await p.inputValue("#console") === "192.0.2.2", sent);
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
     check("refused: says so and keeps what was typed", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "not good", [await p.innerText("#message"), await p.inputValue("#console")]);
