@@ -476,13 +476,16 @@ func (b *Bridge) refresh() {
 			addressed, n.ready = false, false
 			clear(n.values)
 			clear(n.faders)
-			maps.Copy(n.held, n.pressed)
-			clear(n.pressed)
 		}
 		loaded = loaded || n.ready
 	}
 	if addressed {
 		b.warned = false
+	} else { // nothing can be operated now, so held buttons of every panel wait
+		for _, n := range b.nodes {
+			maps.Copy(n.held, n.pressed)
+			clear(n.pressed)
+		}
 	}
 	s := State{Rack: b.connected && addressed && loaded && !b.quiet && b.other.IsZero()}
 	switch {

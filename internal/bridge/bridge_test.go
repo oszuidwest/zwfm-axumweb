@@ -496,6 +496,50 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 	}
 }
 
+// When another panel loses its address the page can no longer operate, so the button has to be
+// released once that panel is back. The panel with the button was loaded all the time.
+func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
+	t.Parallel()
+	const button = 1044
+	b := unconnected(t)
+	start := time.Now()
+	b.connected, b.missing = true, start.Add(-time.Minute)
+	for i, n := range b.nodes {
+		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
+	}
+	on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
+	b.handle(on, start)
+	if err := b.Sensor(1, button, 1); err != nil {
+		t.Fatal(err)
+	}
+	b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
+	if err := b.Sensor(1, button, 0); err == nil {
+		t.Error("still operating while a panel has no address")
+	}
+	b.outgoing()
+	b.handle(assignment(monitor1, 9), start)
+	release, err := b.nodes[0].operation(button, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var releases []int
+	for second := 1; second <= 4; second++ {
+		now := start.Add(time.Duration(second) * time.Second)
+		b.handle(on, now)
+		if err := b.tick(now); err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range b.outgoing() {
+			if slices.Equal(m.Data, release.Data) {
+				releases = append(releases, second)
+			}
+		}
+	}
+	if !slices.Equal(releases, []int{3}) {
+		t.Errorf("released after %v seconds, want once after 3", releases)
+	}
+}
+
 // A panel that lost its functions is never loaded, so the held button never gets a value.
 func TestHeldButtonIsForgotten(t *testing.T) {
 	t.Parallel()
