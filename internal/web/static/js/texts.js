@@ -118,7 +118,6 @@ Axum.TEXTS = {
     blocked: "Blocked",
     fixed: "First manager",
     logins: "Login history",
-    noLogins: "Nobody has logged in yet.",
   },
   nl: {
     pageTitle: "Axum mengtafel",
@@ -236,7 +235,6 @@ Axum.TEXTS = {
     blocked: "Geblokkeerd",
     fixed: "Eerste beheerder",
     logins: "Wie logde in",
-    noLogins: "Er heeft nog niemand ingelogd.",
   },
 };
 

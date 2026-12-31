@@ -65,7 +65,7 @@ func open(t *testing.T) *site {
 		}
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	})
-	mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) { s.Logout(w, r) })
+	mux.HandleFunc("POST /logout", s.Logout)
 	return s
 }
 
@@ -197,14 +197,13 @@ func TestLogoutAndExpiry(t *testing.T) {
 		t.Errorf("%d sessions left", n)
 	}
 	s.login.Next(boss)
-	get(t, c, s.url+"/login/start")
+	want(t, "before somebody else", get(t, c, s.url+"/login/start"), "Boss manage")
 	s.login.Next(viewer)
 	want(t, "somebody else in the same browser", get(t, c, s.url+"/login/start"), "Viewer watch")
 	if n := len(s.sessions); n != 1 {
 		t.Errorf("%d sessions after two people in one browser", n)
 	}
 
-	c, _ = s.enter(t, viewer)
 	age := func(d time.Duration) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -260,10 +259,10 @@ func TestCallbackNeedsTheSameBrowser(t *testing.T) {
 	s := open(t)
 	s.login.Next(viewer)
 	attacker := browser(t)
-	var link string
+	var link, state string
 	attacker.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
 		if r.URL.Path == "/login/callback" {
-			link = r.URL.String()
+			link, state = r.URL.String(), r.URL.Query().Get("state")
 			return http.ErrUseLastResponse
 		}
 		return nil
@@ -277,8 +276,7 @@ func TestCallbackNeedsTheSameBrowser(t *testing.T) {
 	victim.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	get(t, victim, s.url+"/login/start")
 	want(t, "during another login", get(t, victim, link), "problem expired")
-	get(t, victim, s.url+"/login/start")
-	want(t, "cancelled at Microsoft", get(t, victim, s.url+"/login/callback?error=access_denied"), "problem expired")
+	want(t, "cancelled at Microsoft", get(t, attacker, s.url+"/login/callback?error=access_denied&state="+state), "problem denied")
 }
 
 func TestCookiesOnHTTPS(t *testing.T) {

@@ -203,8 +203,7 @@
     notice("");
     answer("");
     updateDialog();
-    dialog.showModal();
-    $("ask-ok").focus();
+    dialog.showModal();                        // with the focus on Cancel: a key that is held must not take over
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();

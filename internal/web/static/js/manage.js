@@ -14,22 +14,23 @@
     const answer = await fetch("/api/manage" + path, change && { method: "PATCH", body: JSON.stringify(change) }).catch(() => null);
     if (answer?.status === 401) return location.replace("/login");
     if (answer?.ok) held = await answer.json();
-    if (held) show(held);                      // also after a refusal: what holds
+    if (held) show(held);                      // also after a refusal: the role that holds
+    if (answer?.ok && path === "/settings") $("settings").reset();
     say(!answer?.ok ? Axum.sentence("save", answer?.status) : change ? t("saved") : "");
   }
 
   function show({ settings, users, logins }) {
-    $("console").value = settings.console;
-    $("station").value = settings.station;
-    $("color").value = settings.color || NO_COLOR;
-    $("users").replaceChildren(...(users || []).map(person));
-    $("logins").replaceChildren(...(logins || []).map(l => {
+    /* A field that somebody is changing keeps their text. */
+    $("console").defaultValue = settings.console;
+    $("station").defaultValue = settings.station;
+    $("color").defaultValue = settings.color || NO_COLOR;
+    $("users").replaceChildren(...users.map(person));
+    $("logins").replaceChildren(...logins.map(l => {
       const row = el("li");
       el("time", row, when(l.time));
       el("span", row, l.name || l.email).title = l.email;
       return row;
     }));
-    if (!logins?.length) el("li", $("logins"), t("noLogins"));
   }
 
   function person(user) {
@@ -58,8 +59,8 @@
   $("settings").onsubmit = event => {
     event.preventDefault();
     if (!held) return ask();
-    const color = $("color").value, now = { console: $("console").value, station: $("station").value, color: color === NO_COLOR ? "" : color };
-    ask("/settings", Object.fromEntries(Object.entries(now).filter(([key, value]) => value !== held.settings[key])));
+    const changed = [...event.target.querySelectorAll("input")].filter(i => i.value !== i.defaultValue);
+    ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.value === NO_COLOR ? "" : i.value])));
   };
   ask();
 }

@@ -124,16 +124,14 @@ func (s *Store) save(d *Data) error {
 	if s.path == "" {
 		return nil
 	}
-	raw, err := json.MarshalIndent(d, "", "  ")
-	if err != nil {
-		return err
-	}
 	tmp, err := os.CreateTemp(filepath.Dir(s.path), ".axumweb-*") // only we can read it
 	if err != nil {
 		return err
 	}
 	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(append(raw, '\n'))
+	enc := json.NewEncoder(tmp)
+	enc.SetIndent("", "  ")
+	err = enc.Encode(d)
 	if err := errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
 		return err
 	}

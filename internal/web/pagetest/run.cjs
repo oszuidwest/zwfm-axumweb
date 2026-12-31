@@ -227,6 +227,7 @@ const parts = {
     await p.operate(); await p.evaluate(() => Axum.sim.takenOver()); await p.waitForTimeout(80);
     check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
+    check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
     await p.click("#ask-ok"); await p.waitForTimeout(250);
     check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
@@ -415,7 +416,7 @@ const parts = {
   },
 
   async "Rights on the page"(check) {
-    let me = { name: "Sam", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, status401 = false;
+    let me = { name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, status401 = false;
     const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 512)]);
     const attach = async p => {
       await mock.attach(p);
@@ -429,6 +430,10 @@ const parts = {
     me = { ...me, role: "manage" };
     await p.reload(); await p.waitForTimeout(500);
     check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
+    await p.setViewportSize({ width: 390, height: 844 }); await p.click("#me summary");
+    const menu = await p.locator(".me-menu").boundingBox();
+    check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
+    await p.shot("me-390");
     status401 = true;
     await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
     check("session ended: to the login page", p.url().endsWith("/login"), p.url());
@@ -459,15 +464,16 @@ const parts = {
     const role = p.locator("#users select").nth(1);
     check("shows settings, people and logins, names as plain text", await p.inputValue("#console") === "192.0.2.1" && await p.locator("#users tr").count() === 2 && /Boss <b>/.test(await p.innerText("#logins")));
     check("the first manager is fixed", await p.locator("#users select").first().isDisabled() && await p.locator("#users input").first().isDisabled());
+    await p.fill("#station", "Radio Two");
     await role.selectOption("operate"); await p.waitForTimeout(100);
     check("another role is saved at once", same(sent.pop(), ["/api/manage/users/b%2Fc", { role: "operate" }]) && await p.innerText("#message") === "Saved.", await p.innerText("#message"));
-    await p.fill("#station", "Radio Two"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("only the changed setting is sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Two" }]), sent);
+    await p.click("#settings button"); await p.waitForTimeout(100);
+    check("another role keeps what was typed, and only that is sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Two" }]), sent);
     await p.locator("#users input").nth(1).check(); await p.waitForTimeout(100);
     check("blocking leaves the role alone", same(sent.pop(), ["/api/manage/users/b%2Fc", { blocked: true }]), sent);
     refuse = 400;
     await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("refused: says so and shows what holds", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "192.0.2.1", [await p.innerText("#message"), await p.inputValue("#console")]);
+    check("refused: says so and keeps what was typed", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "not good", [await p.innerText("#message"), await p.inputValue("#console")]);
     check("no errors", !p.errors.length, p.errors);
     await p.setViewportSize({ width: 390, height: 844 });
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
