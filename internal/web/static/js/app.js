@@ -287,10 +287,10 @@
     Axum.brand(me);
     $("title").textContent = me.station || "Axum";
     render();
-    layout();                                  // the bar may be higher now
   }
 
   /* ---------- Start ---------- */
+  new ResizeObserver(layout).observe($("bar"));   // its height depends on the texts in it
   const query = new URLSearchParams(location.search);
   let link;
   if (query.has("demo")) {

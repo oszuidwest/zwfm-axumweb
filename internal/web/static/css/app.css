@@ -31,7 +31,7 @@ button { cursor: pointer; touch-action: manipulation; }
 
 .bar {
   position: relative; z-index: 10; flex: none; min-height: 56px;
-  display: flex; align-items: center; gap: 12px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
   border-bottom: 2px solid #1c2033;
   background: var(--card);
@@ -146,6 +146,5 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
   #title { display: none; }
   #bar { flex-wrap: wrap; padding-block: 8px; }
   .status { margin-left: 0; margin-right: auto; text-align: left; }
-  .me { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; } }

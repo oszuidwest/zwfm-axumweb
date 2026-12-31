@@ -439,6 +439,11 @@ const parts = {
     const menu = await p.locator(".me-menu").boundingBox();
     check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
     await p.shot("me-390");
+    me = { ...me, name: "Robin Jansen", station: "Radio Zuidwest" };
+    await p.setViewportSize({ width: 600, height: 960 }); await p.reload(); await p.waitForTimeout(500);
+    await p.click("#me summary"); mock.send(status({ busy: true })); await p.waitForTimeout(200);
+    check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await p.evaluate(() => document.documentElement.scrollHeight) <= 960);
+    await p.shot("me-600");
     status401 = true;
     await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
     check("session ended: to the login page", p.url().endsWith("/login"), p.url());
