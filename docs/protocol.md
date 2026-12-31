@@ -146,7 +146,7 @@ Rules:
 
 Package `access` lets people in. The login is the authorization code flow of OpenID Connect at Microsoft, with PKCE, for one tenant. The state, the nonce and the PKCE secret of a login under way are in a cookie, so only the browser that began can finish. The program gets the ID token straight from Microsoft over TLS and checks the issuer, the audience, the expiry and the nonce. It does not check the signature, which OpenID Connect Core allows for a token that comes straight from the token endpoint (3.1.3.7, point 6).
 
-An account is recognised by its object ID (`oid`), which never changes. The name and the account name (`preferred_username`) are only shown, except that the account name decides who the first manager is.
+An account is recognised by its object ID (`oid`), which never changes. The name and the account name (`preferred_username`) can change and are only shown.
 
 A session is a random cookie. Sessions are only in memory. They end after 24 hours without a request or an open page, and after 30 days in any case.
 

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"os"
@@ -34,15 +35,31 @@ type browser struct {
 	seen []message // everything received so far
 }
 
-func dial(t *testing.T, address string) *browser {
+// begin starts the program and connects a browser. stop ends the program and waits for that.
+func begin(t *testing.T, cfg config, gate *access.Gate, db *database, log io.Writer) (b *browser, stop func()) {
 	t.Helper()
-	conn, _, err := websocket.Dial(t.Context(), "ws://"+address+"/ws", nil)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- serve(ctx, cfg, gate, db.read, listener, slog.New(slog.NewTextHandler(log, nil)))
+	}()
+	conn, _, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/ws", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	conn.SetReadLimit(-1)
 	t.Cleanup(func() { conn.CloseNow() })
-	return &browser{t: t, conn: conn}
+	return &browser{t: t, conn: conn}, func() {
+		t.Helper()
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
 }
 
 func (b *browser) send(text string) {
@@ -99,19 +116,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	}
 	defer console.Close()
 	db := &database{err: errors.New("console is off")}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	done := make(chan error, 1)
-	cfg := config{refreshEvery: 50 * time.Millisecond}
-	go func() {
-		done <- serve(ctx, cfg, access.NewDemo(console.Addr()), db.read, listener, slog.New(slog.DiscardHandler))
-	}()
-
-	b := dial(t, listener.Addr().String())
+	b, stop := begin(t, config{refreshEvery: 50 * time.Millisecond}, access.NewDemo(console.Addr()), db, io.Discard)
 	b.wait("not-found", func(m message) bool { return m["problem"] == "not-found" })
 	fader := faderPanel(101, "Modules 1-4")
 	fader.Top = 10
@@ -139,10 +144,10 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	// Like the page: repeat what is held. The moving fader makes the bridge notice at
 	// once that the console is gone.
 	go func() {
-		for position := 1; ctx.Err() == nil; position++ {
+		for position := 1; t.Context().Err() == nil; position++ {
 			fader := fmt.Sprintf(`{"t":"sensor","n":1,"o":1104,"v":%d}`, position)
 			for _, text := range []string{`{"t":"sensor","n":1,"o":1044,"v":1}`, fader} {
-				_ = b.conn.Write(ctx, websocket.MessageText, []byte(text))
+				_ = b.conn.Write(t.Context(), websocket.MessageText, []byte(text))
 			}
 			time.Sleep(100 * time.Millisecond)
 		}
@@ -165,12 +170,9 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	}
 	hold()
 
-	begin := time.Now()
+	stopping := time.Now()
 	stop()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
-	if d := time.Since(begin); d > closeTimeout {
+	if d := time.Since(stopping); d > closeTimeout {
 		t.Errorf("stopping took %v", d)
 	}
 	talkback(t, console, false)
@@ -245,20 +247,9 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer console.Close()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
-	var log bytes.Buffer // read only after serve has ended
+	var log bytes.Buffer // read only after stop
 	db := &database{}
-	done := make(chan error, 1)
-	cfg := config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}
-	go func() {
-		done <- serve(ctx, cfg, access.NewDemo(console.Addr()), db.read, listener, slog.New(slog.NewTextHandler(&log, nil)))
-	}()
-	b := dial(t, listener.Addr().String())
+	b, stop := begin(t, config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}, access.NewDemo(console.Addr()), db, &log)
 	want := []string{""} // no panels at first
 	check := func(step string) {
 		t.Helper()
@@ -318,9 +309,6 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	check("change while operating")
 
 	stop()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
 	if strings.Contains(log.String(), "is not free") {
 		t.Error("connected again before the old connection was closed")
 	}
@@ -341,19 +329,10 @@ func TestAddressChanges(t *testing.T) {
 		t.Cleanup(console.Close)
 		consoles = append(consoles, console)
 	}
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, stop := context.WithCancel(t.Context())
-	defer stop()
 	db := &database{}
 	db.set(nil, faderPanel(101, "A"))
 	gate := access.NewDemo("")
-	cfg := config{localPort: ownPort(3), refreshEvery: time.Minute}
-	done := make(chan error, 1)
-	go func() { done <- serve(ctx, cfg, gate, db.read, listener, slog.New(slog.DiscardHandler)) }()
-	b := dial(t, listener.Addr().String())
+	b, stop := begin(t, config{localPort: ownPort(3), refreshEvery: time.Minute}, gate, db, io.Discard)
 	b.wait("no address yet", func(m message) bool { return m["problem"] == "no-address-set" })
 	for i, console := range consoles {
 		if err := gate.Store().SetSettings(access.Settings{Console: console.Addr()}); err != nil {
@@ -369,9 +348,6 @@ func TestAddressChanges(t *testing.T) {
 		talkback(t, console, true)
 	}
 	stop()
-	if err := <-done; err != nil {
-		t.Error(err)
-	}
 	talkback(t, consoles[1], false)
 }
 
@@ -384,22 +360,24 @@ func TestLoadConfig(t *testing.T) {
 		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
+		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", ""},
 		{"IP address", "AXUMWEB_URL", "http://192.0.2.10:8094", "https"},
 		{"with a path", "AXUMWEB_URL", "https://example.org/axum", "https"},
 		{"no scheme", "AXUMWEB_URL", "axum.example.org", "https"},
-		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "directory (tenant) ID"},
+		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
+		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env := map[string]string{
 				"AXUMWEB_URL": "https://axum.example.org", "AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id",
-				"AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": "boss@example.org",
+				"AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": entra.Tenant,
 			}
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || cfg.login.URL.Path != "" {
+				if err != nil || cfg.listen != defaultListen || cfg.login.URL.Path != "" || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

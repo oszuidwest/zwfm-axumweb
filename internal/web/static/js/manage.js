@@ -5,22 +5,23 @@
   const $ = id => document.getElementById(id);
   const NO_COLOR = "#cfd1d4";                  // a colour field cannot be empty; this is the colour of the bar
   const el = (tag, parent, text = "") => { const e = document.createElement(tag); e.textContent = text; parent?.append(e); return e; };
-  const when = text => new Date(text).toLocaleString(Axum.language, { dateStyle: "medium", timeStyle: "short" });
+  const format = new Intl.DateTimeFormat(Axum.language, { dateStyle: "medium", timeStyle: "short" });
+  const when = text => format.format(new Date(text));
   const say = text => { $("message").textContent = text; };
 
+  let held;                                    // the last answer
   async function ask(path = "", change) {
     const answer = await fetch("/api/manage" + path, change && { method: "PUT", body: JSON.stringify(change) }).catch(() => null);
     if (answer?.status === 401) return location.replace("/login");
-    if (answer?.ok) show(await answer.json());
-    else if (change) await ask();              // show again what holds
-    say(!answer?.ok ? Axum.TEXTS[Axum.language]["save." + answer?.status] || t("save.failed") : change ? t("saved") : "");
+    if (answer?.ok) held = await answer.json();
+    if (held) show(held);                      // also after a refusal: what holds
+    say(!answer?.ok ? Axum.sentence("save", answer?.status) : change ? t("saved") : "");
   }
 
   function show({ settings, users, logins }) {
     $("console").value = settings.console;
     $("station").value = settings.station;
     $("color").value = settings.color || NO_COLOR;
-    Axum.brand(settings);
     $("users").replaceChildren(...(users || []).map(person));
     $("logins").replaceChildren(...(logins || []).map(l => {
       const row = el("li");

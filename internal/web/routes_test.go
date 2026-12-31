@@ -15,8 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coder/websocket"
-
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
@@ -40,7 +38,7 @@ func open(t *testing.T) *station {
 	t.Cleanup(login.Close)
 	h := httptest.NewUnstartedServer(nil)
 	address := &url.URL{Scheme: "http", Host: h.Listener.Addr().String()}
-	store, err := access.Open(filepath.Join(t.TempDir(), "data.json"), boss.Account)
+	store, err := access.Open(filepath.Join(t.TempDir(), "data.json"), boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,16 +99,6 @@ func (c *person) do(method, path, body string, header ...string) (status int, an
 	return res.StatusCode, string(data)
 }
 
-func (s *station) connect(t *testing.T, c *person) *browser {
-	t.Helper()
-	conn, _, err := websocket.Dial(t.Context(), s.url, &websocket.DialOptions{HTTPClient: c.Client})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.CloseNow() })
-	return &browser{t: t, conn: conn}
-}
-
 func TestWhoSeesWhat(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -120,7 +108,7 @@ func TestWhoSeesWhat(t *testing.T) {
 		stranger, viewer, manager int
 	}{
 		{"/js/app.js", 401, 200, 200},
-		{"/manage.html", 401, 200, 200}, // empty without the addresses below
+		{"/manage.html", 200, 200, 200}, // the login page for a stranger, and empty without the addresses below
 		{"/ws", 401, 426, 426},          // 426: an ordinary request cannot become a WebSocket
 		{"/api/me", 401, 200, 200},
 		{"/api/manage", 401, 403, 200},
@@ -135,8 +123,10 @@ func TestWhoSeesWhat(t *testing.T) {
 			}
 		}
 	}
-	if _, body := stranger.do("GET", "/", ""); !strings.Contains(body, "/login/start") {
-		t.Error("a stranger does not get the login page")
+	for _, path := range []string{"/", "/manage.html"} {
+		if _, body := stranger.do("GET", path, ""); !strings.Contains(body, "/login/start") {
+			t.Errorf("%s: a stranger does not get the login page", path)
+		}
 	}
 	if _, body := stranger.do("GET", `/login?problem="><script>x`, ""); strings.Contains(body, "<script>x") {
 		t.Error("text of the address is in the page as code")
@@ -189,7 +179,7 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 	s := open(t)
 	s.pingEvery = 50 * time.Millisecond
 	viewer := s.enter(t, sam)
-	b := s.connect(t, viewer)
+	b := s.connect(t, viewer.Client)
 	b.until("status", func(m message) bool { return m.T == "status" })
 	b.mustAnswer("no-right", false)
 	set := func(role access.Role, blocked bool) {
@@ -217,7 +207,7 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 	} {
 		set(access.Operate, false)
 		viewer = s.enter(t, sam)
-		b = s.connect(t, viewer)
+		b = s.connect(t, viewer.Client)
 		hold()
 		end()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

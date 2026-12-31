@@ -8,6 +8,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"strings"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 )
@@ -16,40 +17,39 @@ const maxBody = 4096
 
 var loginPage = template.Must(template.ParseFS(static, "static/login.html"))
 
-type forUser func(w http.ResponseWriter, r *http.Request, user access.User)
-
-func (s *Server) routes() {
+func (s *Server) routes() *http.ServeMux {
 	page, err := fs.Sub(static, "static")
 	if err != nil {
 		panic(err) // only possible with an invalid path above
 	}
 	files := http.FileServerFS(page)
+	mux := http.NewServeMux()
 
 	// Without a login. These files say nothing about the console.
 	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/login.js"} {
-		s.mux.Handle("GET "+name, files)
+		mux.Handle("GET "+name, files)
 	}
-	s.mux.HandleFunc("GET /login", s.serveLogin)
+	mux.HandleFunc("GET /login", s.serveLogin)
 	if !s.gate.Demo() {
-		s.mux.HandleFunc("GET /login/start", s.gate.Start)
-		s.mux.HandleFunc("GET /login/callback", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("GET /login/start", s.gate.Start)
+		mux.HandleFunc("GET /login/callback", func(w http.ResponseWriter, r *http.Request) {
 			to := "/"
 			if problem := s.gate.Finish(w, r); problem != "" {
 				to = "/login?problem=" + problem
 			}
-			http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // to is a path of this page
+			http.Redirect(w, r, to, http.StatusSeeOther)
 		})
-		s.mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
 			s.gate.Logout(w, r)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 		})
 	}
 
 	// For everybody who is logged in.
-	s.mux.HandleFunc("GET /{$}", s.page(files))
-	s.mux.HandleFunc("GET /", s.allow(access.Watch, func(w http.ResponseWriter, r *http.Request, _ access.User) { files.ServeHTTP(w, r) }))
-	s.mux.HandleFunc("GET /ws", s.allow(access.Watch, s.serveSocket))
-	s.mux.HandleFunc("GET /api/me", s.allow(access.Watch, func(w http.ResponseWriter, _ *http.Request, user access.User) {
+	mux.HandleFunc("GET /", s.allow(access.Watch, files.ServeHTTP))
+	mux.HandleFunc("GET /ws", s.allow(access.Watch, s.serveSocket))
+	mux.HandleFunc("GET /api/me", s.allow(access.Watch, func(w http.ResponseWriter, r *http.Request) {
+		user, _ := s.gate.Check(s.gate.Token(r))
 		settings := s.gate.Store().Settings()
 		reply(w, map[string]any{
 			"name": user.Name, "role": user.Role, "station": settings.Station, "color": settings.Color, "demo": s.gate.Demo(),
@@ -57,10 +57,10 @@ func (s *Server) routes() {
 	}))
 
 	// For managers.
-	s.mux.HandleFunc("GET /api/manage", s.allow(access.Manage, func(w http.ResponseWriter, _ *http.Request, _ access.User) {
+	mux.HandleFunc("GET /api/manage", s.allow(access.Manage, func(w http.ResponseWriter, _ *http.Request) {
 		reply(w, s.gate.Store().Data())
 	}))
-	s.mux.HandleFunc("PUT /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request, _ access.User) {
+	mux.HandleFunc("PUT /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n access.Settings
 		if !read(w, r, &n) {
 			return
@@ -70,7 +70,7 @@ func (s *Server) routes() {
 		}
 		s.answer(w, s.gate.Store().SetSettings(n))
 	}))
-	s.mux.HandleFunc("PUT /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request, _ access.User) {
+	mux.HandleFunc("PUT /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct {
 			Role    access.Role `json:"role"`
 			Blocked bool        `json:"blocked"`
@@ -80,6 +80,7 @@ func (s *Server) routes() {
 		}
 		s.answer(w, s.gate.Store().SetUser(r.PathValue("id"), n.Role, n.Blocked))
 	}))
+	return mux
 }
 
 // ServeHTTP checks the address and the origin before anything else.
@@ -95,32 +96,23 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Another site must not show the page in a frame: a click there would operate the console.
 	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+
 		"; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
-	s.checked.ServeHTTP(w, r)
+	s.handler.ServeHTTP(w, r)
 }
 
-// allow lets only users with at least this role through.
-func (s *Server) allow(role access.Role, next forUser) http.HandlerFunc {
+// allow lets only users with at least this role through. A page sends others to the login.
+func (s *Server) allow(role access.Role, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		user, ok := s.gate.Check(s.gate.Token(r))
 		switch {
+		case !ok && (r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html")):
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
 		case !ok:
 			http.Error(w, "not logged in", http.StatusUnauthorized)
 		case role == access.Manage && user.Role != access.Manage:
 			http.Error(w, "only for managers", http.StatusForbidden)
 		default:
-			next(w, r, user)
+			next(w, r)
 		}
-	}
-}
-
-// page serves the page, or sends the browser to the login.
-func (s *Server) page(files http.Handler) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.gate.Check(s.gate.Token(r)); !ok {
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
-			return
-		}
-		files.ServeHTTP(w, r)
 	}
 }
 

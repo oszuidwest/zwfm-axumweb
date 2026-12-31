@@ -52,14 +52,9 @@ func (s *Server) leave(c *client) {
 
 // operate handles a request to start or stop operating.
 func (s *Server) operate(c *client, m request) {
-	user, ok := s.gate.Check(c.token) // before the lock, because it may have to wait for the disk
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if on, _ := m.V.(bool); on {
-		if !ok || !user.Role.MayOperate() {
-			c.answer("no-right")
-			return
-		}
 		c.answer(s.claim(c, m.Takeover))
 	} else if s.operator == c {
 		s.setOperator(nil, "")
@@ -68,6 +63,9 @@ func (s *Server) operate(c *client, m request) {
 
 // claim makes c the operator or returns the code that says why not. s.mu is held.
 func (s *Server) claim(c *client, takeover bool) string {
+	if user, ok := s.gate.Check(c.token); !ok || !user.Role.MayOperate() {
+		return "no-right"
+	}
 	if !c.hasConsole() {
 		return "no-console"
 	}
@@ -116,16 +114,13 @@ func (s *Server) setOperator(next *client, notice string) {
 // they may not even watch: logged out, blocked or too long ago.
 func (s *Server) recheck(c *client) error {
 	user, ok := s.gate.Check(c.token)
-	if ok && user.Role.MayOperate() {
-		return nil
+	if !ok {
+		return errors.New("no longer logged in") // leave ends operating
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.operator == c {
+	if s.operator == c && !user.Role.MayOperate() {
 		s.setOperator(nil, "no-right")
-	}
-	if !ok {
-		return errors.New("no longer logged in")
 	}
 	return nil
 }

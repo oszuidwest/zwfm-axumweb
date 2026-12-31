@@ -88,12 +88,11 @@ Axum.TEXTS = {
     demoBusy: "Another browser takes over",
 
     /* Login and management. */
-    loginTitle: "Axum console",
     loginButton: "Log in with Microsoft",
     "login.expired": "That took too long. Log in again.",
     "login.denied": "The login was cancelled.",
     "login.blocked": "Your account is blocked. Ask a manager.",
-    "login.failed": "The login failed. The reason is in the log of the program.",
+    "login.unknown": "The login failed. The reason is in the log of the program.",
     logout: "Log out",
     manage: "Manage",
     back: "Back to the console",
@@ -107,7 +106,7 @@ Axum.TEXTS = {
     "save.400": "This value is not valid.",
     "save.403": "Only a manager can change this.",
     "save.409": "The first manager is set in the program and cannot be changed here.",
-    "save.failed": "Not saved. Try again; the reason is in the log of the program.",
+    "save.unknown": "Not saved. Try again; the reason is in the log of the program.",
     users: "People",
     usersHint: "Everybody in your organization who logs in may watch and then appears here.",
     name: "Name",
@@ -206,13 +205,12 @@ Axum.TEXTS = {
     demoRack: "Mengtafel 5 seconden weg",
     demoBusy: "Andere browser neemt over",
 
-    /* Inloggen en beheer. */
-    loginTitle: "Axum mengtafel",
+    /* Login and management. */
     loginButton: "Inloggen met Microsoft",
     "login.expired": "Dat duurde te lang. Log opnieuw in.",
     "login.denied": "Het inloggen is afgebroken.",
     "login.blocked": "Je account is geblokkeerd. Vraag het een beheerder.",
-    "login.failed": "Het inloggen is mislukt. De reden staat in het log van het programma.",
+    "login.unknown": "Het inloggen is mislukt. De reden staat in het log van het programma.",
     logout: "Uitloggen",
     manage: "Beheer",
     back: "Terug naar de tafel",
@@ -226,7 +224,7 @@ Axum.TEXTS = {
     "save.400": "Deze waarde klopt niet.",
     "save.403": "Alleen een beheerder kan dit veranderen.",
     "save.409": "De eerste beheerder staat vast in het programma. Dat kan hier niet anders.",
-    "save.failed": "Niet opgeslagen. Probeer het opnieuw; de reden staat in het log van het programma.",
+    "save.unknown": "Niet opgeslagen. Probeer het opnieuw; de reden staat in het log van het programma.",
     users: "Mensen",
     usersHint: "Iedereen van je organisatie die inlogt, mag kijken en komt dan in deze lijst.",
     name: "Naam",
@@ -246,7 +244,7 @@ Axum.TEXTS = {
 Axum.language = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2).toLowerCase()).find(l => l in Axum.TEXTS) || "en";
 Axum.t = (key, values = {}) => Axum.TEXTS[Axum.language][key].replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
 
-/* Sentence for a code of the program; kind is "problem" or "notice". */
+/* Sentence for a code of the program; kind is "problem", "notice", "login" or "save". */
 Axum.sentence = (kind, code) => Axum.t(`${kind}.${code}` in Axum.TEXTS.en ? `${kind}.${code}` : `${kind}.unknown`);
 
 document.documentElement.lang = Axum.language;

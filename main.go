@@ -35,6 +35,7 @@ const (
 	localPort     = 34849 // always the same, see bridge.Config
 	retryMax      = 30 * time.Second
 	refreshEvery  = time.Minute
+	addressEvery  = time.Second
 	// Windows ends the program 5 seconds after its window is closed.
 	closeTimeout = 4 * time.Second
 )
@@ -49,7 +50,7 @@ type config struct {
 	refreshEvery time.Duration // between two looks at the panels of a connected console
 }
 
-var tenantPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 // loadConfig reads the environment. What a manager can change is on the page instead.
 func loadConfig(env func(string) string) (config, error) {
@@ -66,13 +67,14 @@ func loadConfig(env func(string) string) (config, error) {
 		return value
 	}
 	address := need("AXUMWEB_URL")
-	cfg.login = access.Config{Tenant: need("AXUMWEB_TENANT_ID"), ClientID: need("AXUMWEB_CLIENT_ID"), ClientSecret: need("AXUMWEB_CLIENT_SECRET")}
-	cfg.admin = need("AXUMWEB_ADMIN")
+	cfg.login = access.Config{Tenant: strings.ToLower(need("AXUMWEB_TENANT_ID")), ClientID: need("AXUMWEB_CLIENT_ID"), ClientSecret: need("AXUMWEB_CLIENT_SECRET")}
+	cfg.admin = strings.ToLower(need("AXUMWEB_ADMIN"))
 	if len(missing) > 0 {
 		return cfg, fmt.Errorf("set %s, or start with -demo", strings.Join(missing, ", "))
 	}
-	if !tenantPattern.MatchString(cfg.login.Tenant) { // "common" would let every Microsoft account in
-		return cfg, errors.New("AXUMWEB_TENANT_ID must be the directory (tenant) ID, like 00000000-0000-0000-0000-000000000000")
+	// The tenant "common" would let every Microsoft account in, and an account name can go to somebody else.
+	if !idPattern.MatchString(cfg.login.Tenant) || !idPattern.MatchString(cfg.admin) {
+		return cfg, errors.New("AXUMWEB_TENANT_ID and AXUMWEB_ADMIN must be IDs like 00000000-0000-0000-0000-000000000000")
 	}
 	u, err := url.Parse(strings.TrimSuffix(address, "/"))
 	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil ||
@@ -201,23 +203,25 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 // when it changes.
 func followAddress(ctx context.Context, cfg config, read readPanels, waiting *web.Waiting, server *web.Server, store *access.Store, log *slog.Logger) (stop func()) {
 	for {
+		address := store.Settings().Console
 		same, moved := context.WithCancel(ctx)
 		go func() {
 			defer moved()
-			select {
-			case <-same.Done():
-			case <-store.Moved():
+			for same.Err() == nil && store.Settings().Console == address {
+				select {
+				case <-same.Done():
+				case <-time.After(addressEvery):
+				}
 			}
 		}()
 		stop = nil
-		if address := store.Settings().Console; address == "" {
+		if address == "" {
 			waiting.Report("no-address-set")
 			<-same.Done()
 		} else {
 			waiting.Report("searching")
 			stop = follow(same, cfg, address, read, waiting, server, log)
 		}
-		moved()
 		if ctx.Err() != nil {
 			return stop
 		}

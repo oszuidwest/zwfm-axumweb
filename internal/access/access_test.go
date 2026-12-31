@@ -4,6 +4,7 @@ package access
 
 import (
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
@@ -20,7 +21,7 @@ import (
 )
 
 var (
-	boss   = entra.Person{ID: "id-boss", Name: "Boss", Account: "Boss@example.org"}
+	boss   = entra.Person{ID: "id-boss", Name: "Boss", Account: "boss@example.org"}
 	viewer = entra.Person{ID: "id-viewer", Name: "Viewer", Account: "viewer@example.org"}
 )
 
@@ -44,7 +45,7 @@ func open(t *testing.T) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := Open(s.file, "boss@example.org")
+	store, err := Open(s.file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,12 +89,11 @@ func get(t *testing.T, c *http.Client, address string) string {
 		t.Fatal(err)
 	}
 	defer res.Body.Close()
-	var b strings.Builder
-	if err := res.Write(&b); err != nil {
+	body, err := io.ReadAll(res.Body)
+	if err != nil {
 		t.Fatal(err)
 	}
-	_, body, _ := strings.Cut(b.String(), "\r\n\r\n")
-	return body
+	return string(body)
 }
 
 func (s *site) enter(t *testing.T, p entra.Person) (c *http.Client, page string) {
@@ -136,7 +136,7 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	want(t, "blocked, new login", page, "problem blocked")
 
 	// Everything is in the file, and only its owner can read it.
-	again, err := Open(s.file, "boss@example.org")
+	again, err := Open(s.file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	}
 }
 
-// Another first manager in the settings of the program: the old one becomes ordinary.
+// Another first manager in the settings of the program: the old one gets back their own role.
 func TestFirstManagerChanges(t *testing.T) {
 	t.Parallel()
 	s := open(t)
@@ -161,15 +161,25 @@ func TestFirstManagerChanges(t *testing.T) {
 	if err := s.store.SetUser(viewer.ID, Watch, true); err != nil {
 		t.Fatal(err)
 	}
-	other, err := Open(s.file, viewer.Account)
+	other, err := Open(s.file, viewer.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u, ok := other.user(viewer.ID); !ok || u.Role != Manage {
-		t.Errorf("new first manager is %+v", u)
+	for id, want := range map[string]Role{viewer.ID: Manage, boss.ID: Watch} {
+		if u, ok := other.user(id); !ok || u.Role != want {
+			t.Errorf("%s is %+v, want the role %s", id, u, want)
+		}
 	}
-	if err := other.SetUser(boss.ID, Watch, false); err != nil {
+	if err := other.SetUser(boss.ID, Operate, false); err != nil {
 		t.Errorf("former first manager cannot be changed: %v", err)
+	}
+
+	// Somebody else who gets the account name of the first manager is not that person.
+	if err := other.login("id-new", "New", viewer.Account, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := other.user("id-new"); u.Role != Watch {
+		t.Errorf("the account name alone gave %+v", u)
 	}
 }
 
@@ -192,7 +202,7 @@ func TestLogoutAndExpiry(t *testing.T) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		for _, x := range s.sessions {
-			x.begun, x.expires = x.begun.Add(-d), x.expires.Add(-d)
+			x.begun, x.used = x.begun.Add(-d), x.used.Add(-d)
 		}
 	}
 	age(sessionIdle - time.Hour)
@@ -208,7 +218,6 @@ func TestLogoutAndExpiry(t *testing.T) {
 		x.begun = x.begun.Add(-sessionMax)
 	}
 	s.mu.Unlock()
-	get(t, c, s.url)
 	want(t, "used for longer than the maximum", get(t, c, s.url), "")
 }
 
@@ -305,29 +314,14 @@ func TestSettings(t *testing.T) {
 			t.Errorf("%+v: %v", bad, err)
 		}
 	}
-	good := Settings{Console: " 192.0.2.1 ", Station: "Radio Één", Color: "#1f56c8"}
-	if err := s.SetSettings(good); err != nil {
+	if err := s.SetSettings(Settings{Console: " 192.0.2.1 ", Station: "Radio Één", Color: "#1f56c8"}); err != nil {
 		t.Fatal(err)
-	}
-	select {
-	case <-s.Moved():
-	default:
-		t.Error("no signal for the new address")
-	}
-	good.Station = "Other"
-	if err := s.SetSettings(good); err != nil {
-		t.Fatal(err)
-	}
-	select {
-	case <-s.Moved():
-		t.Error("signal without a new address")
-	default:
 	}
 	again, err := Open(file, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := again.Settings(); got != (Settings{"192.0.2.1", "Other", "#1f56c8"}) {
+	if got := again.Settings(); got != (Settings{"192.0.2.1", "Radio Één", "#1f56c8"}) {
 		t.Errorf("in the file: %+v", got)
 	}
 
@@ -338,7 +332,7 @@ func TestSettings(t *testing.T) {
 	if err := s.SetSettings(Settings{Station: "Lost"}); err == nil {
 		t.Error("no error without a folder")
 	}
-	want(t, "station", s.Settings().Station, "Other")
+	want(t, "station", s.Settings().Station, "Radio Één")
 	if _, err := Open(file, ""); err == nil {
 		t.Error("starts without a folder")
 	}

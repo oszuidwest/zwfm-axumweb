@@ -125,9 +125,12 @@ type browser struct {
 	seen []message // everything received so far
 }
 
-func (e *env) dial(t *testing.T) *browser {
+func (e *env) dial(t *testing.T) *browser { return e.connect(t, nil) }
+
+// connect opens the WebSocket with the cookies of c, or without when c is nil.
+func (e *env) connect(t *testing.T, c *http.Client) *browser {
 	t.Helper()
-	conn, _, err := websocket.Dial(t.Context(), e.url, nil)
+	conn, _, err := websocket.Dial(t.Context(), e.url, &websocket.DialOptions{HTTPClient: c})
 	if err != nil {
 		t.Fatal(err)
 	}

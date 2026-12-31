@@ -42,8 +42,12 @@ type Config struct {
 }
 
 type session struct {
-	user           string // id
-	begun, expires time.Time
+	user        string // id
+	begun, used time.Time
+}
+
+func (s *session) over(now time.Time) bool {
+	return now.Sub(s.used) > sessionIdle || now.Sub(s.begun) > sessionMax
 }
 
 // Gate lets people in. Sessions are only in memory: a restart logs everybody out.
@@ -69,19 +73,14 @@ func New(cfg Config, store *Store, log *slog.Logger) *Gate {
 // Everybody is a manager, and the other people are invented.
 func NewDemo(console string) *Gate {
 	now := time.Now()
-	return &Gate{demo: true, store: &Store{moved: make(chan struct{}, 1), data: Data{
-		Settings: Settings{Console: console, Station: "Radio Example"},
-		Users: []User{
-			{ID: "1", Name: "Robin Example", Email: "robin@example.org", Role: Manage, Fixed: true, LastLogin: now.Add(-20 * time.Minute)},
-			{ID: "2", Name: "Sam Example", Email: "sam@example.org", Role: Operate, LastLogin: now.Add(-3 * time.Hour)},
-			{ID: "3", Name: "Alex Example", Email: "alex@example.org", Role: Watch, LastLogin: now.Add(-50 * time.Hour)},
-		},
-		Logins: []Login{
-			{now.Add(-20 * time.Minute), "Robin Example", "robin@example.org"},
-			{now.Add(-3 * time.Hour), "Sam Example", "sam@example.org"},
-			{now.Add(-50 * time.Hour), "Alex Example", "alex@example.org"},
-		},
-	}}}
+	s := &Store{admin: "3"}
+	s.data.Store(&Data{Settings: Settings{Console: console, Station: "Radio Example"}})
+	// Without a file these cannot fail.
+	_ = s.login("1", "Alex Example", "alex@example.org", now.Add(-50*time.Hour))
+	_ = s.login("2", "Sam Example", "sam@example.org", now.Add(-3*time.Hour))
+	_ = s.login("3", "Robin Example", "robin@example.org", now.Add(-20*time.Minute))
+	_ = s.SetUser("2", Operate, false)
+	return &Gate{demo: true, store: s}
 }
 
 // Demo reports whether there is no login.
@@ -115,15 +114,12 @@ func (g *Gate) cookie(name string) string {
 	return "axumweb-" + name
 }
 
+// setCookie sets a cookie, or removes it when age is negative.
 func (g *Gate) setCookie(w http.ResponseWriter, name, value string, age time.Duration) {
-	c := &http.Cookie{ //nolint:gosec // Secure is only off for http://localhost
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is only off for http://localhost
 		Name: g.cookie(name), Value: value, Path: "/", MaxAge: int(age.Seconds()),
 		HttpOnly: true, Secure: g.secure(), SameSite: http.SameSiteLaxMode, // Strict would lose it on the way back from Microsoft
-	}
-	if value == "" {
-		c.MaxAge = -1
-	}
-	http.SetCookie(w, c)
+	})
 }
 
 // Token returns the session of a request, for Check.
@@ -146,15 +142,12 @@ func (g *Gate) Check(token string) (User, bool) {
 	now := time.Now()
 	g.mu.Lock()
 	s := g.sessions[token]
-	if s == nil || now.After(s.expires) {
+	if s == nil || s.over(now) {
 		delete(g.sessions, token)
 		g.mu.Unlock()
 		return User{}, false
 	}
-	s.expires = now.Add(sessionIdle)
-	if last := s.begun.Add(sessionMax); s.expires.After(last) {
-		s.expires = last
-	}
+	s.used = now
 	id := s.user
 	g.mu.Unlock()
 	return g.store.user(id)
@@ -163,8 +156,8 @@ func (g *Gate) Check(token string) (User, bool) {
 func (g *Gate) begin(w http.ResponseWriter, user string) {
 	now, token := time.Now(), rand.Text()
 	g.mu.Lock()
-	maps.DeleteFunc(g.sessions, func(_ string, s *session) bool { return now.After(s.expires) })
-	g.sessions[token] = &session{user: user, begun: now, expires: now.Add(sessionIdle)}
+	maps.DeleteFunc(g.sessions, func(_ string, s *session) bool { return s.over(now) })
+	g.sessions[token] = &session{user: user, begun: now, used: now}
 	g.mu.Unlock()
 	g.setCookie(w, "session", token, sessionMax)
 }
@@ -174,7 +167,7 @@ func (g *Gate) Logout(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	delete(g.sessions, g.Token(r))
 	g.mu.Unlock()
-	g.setCookie(w, "session", "", 0)
+	g.setCookie(w, "session", "", -time.Second)
 }
 
 func (g *Gate) redirectURI() string { return g.cfg.URL.String() + "/login/callback" }
@@ -211,7 +204,7 @@ func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byt
 // nothing when the session has begun.
 func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
 	c, err := r.Cookie(g.cookie("login"))
-	g.setCookie(w, "login", "", 0)
+	g.setCookie(w, "login", "", -time.Second)
 	if err != nil {
 		return "expired"
 	}

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -38,7 +39,7 @@ type User struct {
 	Email     string    `json:"email"`
 	Role      Role      `json:"role"`
 	Blocked   bool      `json:"blocked"`
-	Fixed     bool      `json:"fixed"` // the first manager, named in the settings of the program
+	Fixed     bool      `json:"fixed,omitempty"` // the first manager; not in the file, see Store.known
 	LastLogin time.Time `json:"last_login"`
 }
 
@@ -84,42 +85,37 @@ var (
 // Store holds the data and writes every change to its file.
 type Store struct {
 	path  string // empty: only in memory
-	admin string // account name of the first manager
+	admin string // ID of the first manager
 
-	mu   sync.Mutex
-	data Data
-	// moved gets a signal when the address of the console changes.
-	moved chan struct{}
+	mu   sync.Mutex           // held during a change, also while the file is written
+	data atomic.Pointer[Data] // replaced by every change, so reading never waits for the disk
 }
 
-// Open reads the file, which may not exist yet. admin always is a manager.
+// Open reads the file, which may not exist yet. The user with the ID admin always is a manager.
 func Open(path, admin string) (*Store, error) {
-	s := &Store{path: path, admin: admin, moved: make(chan struct{}, 1)}
-	if path == "" {
-		return s, nil
-	}
+	s := &Store{path: path, admin: admin}
+	var d Data
 	raw, err := os.ReadFile(path) //nolint:gosec // the user names this file
-	if errors.Is(err, fs.ErrNotExist) {
-		err = s.save(&s.data) // tells at once when the folder cannot be written
-		return s, err
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		err = s.save(&d) // tells at once when the folder cannot be written
+	case err == nil:
+		err = json.Unmarshal(raw, &d)
 	}
 	if err != nil {
-		return nil, err
-	}
-	if err := json.Unmarshal(raw, &s.data); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	for i := range s.data.Users {
-		s.mark(&s.data.Users[i])
-	}
+	s.data.Store(&d)
 	return s, nil
 }
 
-// mark makes the first manager a manager, also after somebody else was named.
-func (s *Store) mark(u *User) {
-	if u.Fixed = strings.EqualFold(u.Email, s.admin); u.Fixed {
-		u.Role, u.Blocked = Manage, false
+// known returns a user of the file with the rights they have. Those of the first manager
+// come from the settings of the program, so they end when somebody else is named there.
+func (s *Store) known(u User) User {
+	if u.ID == s.admin {
+		u.Role, u.Blocked, u.Fixed = Manage, false, true
 	}
+	return u
 }
 
 // save writes a new file and then renames it, so a crash leaves the old one whole.
@@ -147,7 +143,7 @@ func (s *Store) save(d *Data) error {
 func (s *Store) change(f func(*Data) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := s.data
+	next := *s.data.Load()
 	next.Users, next.Logins = slices.Clone(next.Users), slices.Clone(next.Logins)
 	if err := f(&next); err != nil {
 		return err
@@ -155,7 +151,7 @@ func (s *Store) change(f func(*Data) error) error {
 	if err := s.save(&next); err != nil {
 		return err
 	}
-	s.data = next
+	s.data.Store(&next)
 	return nil
 }
 
@@ -163,24 +159,18 @@ func byID(d *Data, id string) int {
 	return slices.IndexFunc(d.Users, func(u User) bool { return u.ID == id })
 }
 
-// Data returns a copy of everything.
+// Data returns everything, only for reading.
 func (s *Store) Data() Data {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	d := s.data
-	d.Users, d.Logins = slices.Clone(d.Users), slices.Clone(d.Logins)
+	d := *s.data.Load()
+	d.Users = slices.Clone(d.Users)
+	for i, u := range d.Users {
+		d.Users[i] = s.known(u)
+	}
 	return d
 }
 
 // Settings returns the settings.
-func (s *Store) Settings() Settings {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.data.Settings
-}
-
-// Moved gets a signal when the address of the console changes.
-func (s *Store) Moved() <-chan struct{} { return s.moved }
+func (s *Store) Settings() Settings { return s.data.Load().Settings }
 
 // SetSettings checks and keeps the settings.
 func (s *Store) SetSettings(n Settings) error {
@@ -189,19 +179,10 @@ func (s *Store) SetSettings(n Settings) error {
 		len([]rune(n.Station)) > maxStation {
 		return ErrInvalid
 	}
-	moved := false
-	err := s.change(func(d *Data) error {
-		moved = d.Settings.Console != n.Console
+	return s.change(func(d *Data) error {
 		d.Settings = n
 		return nil
 	})
-	if err == nil && moved {
-		select {
-		case s.moved <- struct{}{}:
-		default:
-		}
-	}
-	return err
 }
 
 // SetUser changes the role of a user, or blocks them.
@@ -214,7 +195,7 @@ func (s *Store) SetUser(id string, role Role, blocked bool) error {
 		if i < 0 {
 			return ErrUnknown
 		}
-		if d.Users[i].Fixed {
+		if id == s.admin {
 			return ErrFixed
 		}
 		d.Users[i].Role, d.Users[i].Blocked = role, blocked
@@ -224,13 +205,13 @@ func (s *Store) SetUser(id string, role Role, blocked bool) error {
 
 // user returns a user who may use the page.
 func (s *Store) user(id string) (User, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	i := byID(&s.data, id)
-	if i < 0 || s.data.Users[i].Blocked {
+	d := s.data.Load()
+	i := byID(d, id)
+	if i < 0 {
 		return User{}, false
 	}
-	return s.data.Users[i], true
+	u := s.known(d.Users[i])
+	return u, !u.Blocked
 }
 
 // login keeps who logged in. Somebody new may watch.
@@ -242,12 +223,10 @@ func (s *Store) login(id, name, email string, now time.Time) error {
 			d.Users = append(d.Users, User{ID: id, Role: Watch})
 		}
 		u := &d.Users[i]
-		u.Name, u.Email = name, email
-		s.mark(u)
-		if u.Blocked {
+		if s.known(*u).Blocked {
 			return ErrBlocked
 		}
-		u.LastLogin = now
+		u.Name, u.Email, u.LastLogin = name, email, now
 		d.Logins = append([]Login{{now, name, email}}, d.Logins[:min(len(d.Logins), maxLogins-1)]...)
 		return nil
 	})

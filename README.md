@@ -29,7 +29,7 @@ You need an address with https for the page, such as `https://axum.example.org`,
 | `AXUMWEB_TENANT_ID` | required | directory (tenant) ID of your organization |
 | `AXUMWEB_CLIENT_ID` | required | application (client) ID |
 | `AXUMWEB_CLIENT_SECRET` | required | client secret |
-| `AXUMWEB_ADMIN` | required | account name of the first manager, such as `name@example.org` |
+| `AXUMWEB_ADMIN` | required | object ID of the first manager: in the Entra admin center under *Users*, on the page of that person |
 | `AXUMWEB_LISTEN` | `127.0.0.1:8094` | where the program listens |
 | `AXUMWEB_DATA` | `axumweb.json` | file in which the program keeps the settings, people and login history |
 
@@ -38,12 +38,6 @@ Operating is live: a fader you move in the browser moves on the air. Do the firs
 **The panels only show live values if functions are assigned to the software panels on your console.** You do that in the web interface of the console, under *Surface configuration*. A panel without functions stays empty, and the page says so. If the original Windows program has been used with your console, it has already copied the layout of the hardware panels.
 
 The program looks for new or changed panels on the console every minute. If something changed it connects again and operating stops, because a button may do something else from then on.
-
-| Setting | Default | Meaning |
-| --- | --- | --- |
-| `console` | none | IP address or name of the console |
-| `listen` | `127.0.0.1:8094` | where the page is served. The default is this computer only |
-| `password` | empty | needed to operate. Empty means view-only |
 
 On the console, the MambaNet server for UDP must be on: *IP/Clock configuration* in its web interface. It is on by default.
 
@@ -77,6 +71,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - One computer can run it for one console only, because the local port is fixed.
 - Run it once per console, and not together with the original Windows program: both use the same identity on the console.
 - The page only opens at the address in `AXUMWEB_URL`. That keeps another web site from reading the console through your browser.
+- Disabling an account at Microsoft only holds at the next login. Block that person under *Manage* as well.
 - Without internet nobody can log in. Whoever is logged in can go on, if the address of the page still works.
 - Between the proxy and the program the connection is not encrypted. Run them on the same computer.
 - The data file holds names and account names. On Linux and macOS only the user that runs the program can read it.

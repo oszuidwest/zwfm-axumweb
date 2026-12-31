@@ -1,6 +1,6 @@
 "use strict";
 /* Simulated program and console, only for ?demo. Speaks the same format as /ws: lists of messages
-   to the page, single messages back. Password: demo. All names are invented.
+   to the page, single messages back. All names are invented.
    ?demo&faders=8&monitors=0&meters=0 sets the number of panels, &unconfigured=2,5 leaves panels without functions,
    &top=10 puts +10 dB at the top of the faders instead of 0. */
 Axum.Simulator = class {

@@ -93,11 +93,9 @@ type request struct {
 
 // Server connects browsers to the console.
 type Server struct {
-	gate *access.Gate
-	log  *slog.Logger
-	mux  *http.ServeMux
-	// checked is mux without changes that come from another site.
-	checked http.Handler
+	gate    *access.Gate
+	log     *slog.Logger
+	handler http.Handler
 
 	ctx      context.Context // ends when the server closes
 	cancel   context.CancelFunc
@@ -126,7 +124,6 @@ func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Log
 	s := &Server{
 		gate:       gate,
 		log:        log,
-		mux:        http.NewServeMux(),
 		source:     newSource(surface, labels),
 		flushEvery: 50 * time.Millisecond,
 		writeWait:  5 * time.Second,
@@ -138,8 +135,7 @@ func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Log
 		clients:    map[*client]struct{}{},
 	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
-	s.routes()
-	s.checked = http.NewCrossOriginProtection().Handler(s.mux)
+	s.handler = http.NewCrossOriginProtection().Handler(s.routes()) // no changes from another site
 	return s
 }
 
@@ -166,7 +162,7 @@ func (s *Server) Close() {
 	s.handlers.Wait()
 }
 
-func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request, _ access.User) {
+func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, nil) // refuses pages from another origin
 	if err != nil {
 		s.log.Warn("browser refused", "browser", r.RemoteAddr, "error", err)

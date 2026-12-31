@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 
-// Package entra imitates the login of Microsoft Entra ID, for tests and for trying
-// the page without a real account.
+// Package entra imitates the login of Microsoft Entra ID, for tests.
 package entra
 
 import (
