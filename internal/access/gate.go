@@ -64,9 +64,7 @@ type Gate struct {
 
 // New returns a gate that lets people of one tenant in.
 func New(cfg Config, store *Store, log *slog.Logger) *Gate {
-	if cfg.Authority == "" {
-		cfg.Authority = authority
-	}
+	cfg.Authority = cmp.Or(cfg.Authority, authority)
 	return &Gate{cfg: cfg, store: store, log: log, sessions: map[string]*session{}}
 }
 

@@ -158,7 +158,7 @@ func TestManage(t *testing.T) {
 		{"role of somebody blocked", "/api/manage/users/id-sam", `{"role":"manage"}`, manager, 200},
 		{"wrong address", "/api/manage/settings", `{"console":"192.0.2.1 or so"}`, manager, 400},
 		{"unknown setting", "/api/manage/settings", `{"users":[]}`, manager, 400},
-		{"too much", "/api/manage/settings", `{"station":"` + strings.Repeat("x", maxBody) + `"}`, manager, 400},
+		{"too much", "/api/manage/settings", strings.Repeat(" ", maxBody) + `{}`, manager, 400},
 	}
 	for _, tt := range tests {
 		if status, body := tt.who.do("PATCH", tt.path, tt.body); status != tt.want {

@@ -231,7 +231,7 @@ func (s *Store) login(id, name, email string, now time.Time) error {
 			return ErrBlocked
 		}
 		u.Name, u.Email, u.LastLogin = name, email, now
-		d.Logins = append([]Login{{now, name, email}}, d.Logins[:min(len(d.Logins), maxLogins-1)]...)
+		d.Logins = slices.Insert(d.Logins[:min(len(d.Logins), maxLogins-1)], 0, Login{now, name, email})
 		return nil
 	})
 }

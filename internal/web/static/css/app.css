@@ -121,6 +121,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .login .primary { display: block; text-align: center; }
 .login .error { margin: 0 0 16px; color: #a3261e; }
 .manage { height: auto; min-height: 100%; }
+.manage .bar { position: sticky; top: 0; }
 .manage .bar a { flex: none; color: inherit; }
 .manage main { width: min(760px, 100%); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .manage h2 { margin: 0 0 16px; font-size: 18px; line-height: 24px; font-weight: 500; }

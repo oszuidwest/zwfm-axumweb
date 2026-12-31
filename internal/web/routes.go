@@ -90,7 +90,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h := w.Header()
-	h.Set("Cache-Control", "no-cache") // a new version must show at once
+	h.Set("Cache-Control", "no-store") // a new version shows at once, and Back shows nothing after logging out
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	// Another site must not show the page in a frame: a click there would operate the console.
@@ -130,7 +130,6 @@ func (s *Server) serveLogin(w http.ResponseWriter, r *http.Request) {
 
 func reply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(v) // the browser may be gone
 }
 
