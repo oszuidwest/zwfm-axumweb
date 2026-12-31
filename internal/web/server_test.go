@@ -644,6 +644,7 @@ func TestHiddenOperationsAreNeverForwarded(t *testing.T) {
 	for object := uint16(1086); object <= 1088; object++ {
 		b.sensor(2, object, 1)
 	}
+	b.sensor(3, 1067, 1) // meter EQ on/off
 	b.sensor(1, 1086, 0) // a led on a fader panel: up to the bridge
 	e.eventually(t, time.Second, []operation{{1, 1086, 0}})
 	e.Close()
