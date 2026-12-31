@@ -32,7 +32,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Without a login. This says nothing about people or panels.
-	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
+	for _, name := range []string{"/icon.png", "/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
 	mux.HandleFunc("GET /status", s.status)
@@ -115,7 +115,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Another site must not show the page in a frame: a click there would operate the console.
 	// The management page asks GitHub which release is the latest.
 	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+
-		" https://api.github.com; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		" https://api.github.com; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	s.handler.ServeHTTP(w, r)
 }
 
