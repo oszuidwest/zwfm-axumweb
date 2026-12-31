@@ -342,7 +342,8 @@ const parts = {
     check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
     await send(status(), set(1104, 650));
     check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
-    await send({ t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] }, status());
+    const again = { t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] };
+    await send(again, status());
     check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
     const lit = () => p.evaluate(() => [...document.querySelectorAll(".meters i.on")].map(e => e.textContent || e.nextSibling.textContent).join(", "));
     await send(set(1024, 0, 4), set(1041, 1, 4));
@@ -357,6 +358,9 @@ const parts = {
     check("red lights that the console has not sent yet are not called off", await spoken() === "Red light 1 off", await spoken());
     await send(...[1042, 1043, 1044, 1045, 1046, 1047, 1048].map(o => set(o, 0, 4)));
     check("all red lights are off: not on air", /^Not on air,Red light 1 off,.*,Red light 8 off$/.test(await spoken()), await spoken());
+    await send(set(1024, 5, 4));
+    await send(again, status({ rack: false }), status());
+    check("other panels and a lost console in one message: the meters do not show the old level", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)");
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
     check("no errors", !p.errors.length, p.errors);
