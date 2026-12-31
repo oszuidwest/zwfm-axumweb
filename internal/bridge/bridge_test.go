@@ -177,10 +177,7 @@ func TestNoAddress(t *testing.T) {
 // counts from its first message, not from the start of the connection.
 func TestNoAddressCountsFromContact(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	const contact = 8
@@ -206,10 +203,7 @@ func TestNoAddressCountsFromContact(t *testing.T) {
 // the last one is old when the last panel gets its address.
 func TestSilenceCountsFromAddress(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.contact, b.heard, b.asking, b.engine = true, true, start, start, start
 	at := func(second int) time.Time { return start.Add(time.Duration(second) * time.Second) }
@@ -236,10 +230,7 @@ func TestSilenceCountsFromAddress(t *testing.T) {
 // The address server takes an address back when another node has it.
 func TestWithdrawnAddress(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	now := time.Now()
 	b.connected, b.heard, b.asking = true, now, now
 	for i, n := range b.nodes {
@@ -264,10 +255,7 @@ func TestWithdrawnAddress(t *testing.T) {
 // a value, also not after that sensor was operated. A value that does not fit is refused.
 func TestNoSensorValueOnRequest(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	monitor := b.nodes[slices.IndexFunc(b.nodes, func(n *node) bool { return n.Identity == monitor1 })]
 	const knob, button = 1081, 1024
 	if _, err := monitor.operation(knob, 700); err == nil {
@@ -304,10 +292,7 @@ func TestNoSensorValueOnRequest(t *testing.T) {
 // silence of the engine.
 func TestAsksAgainWhileEngineIsSilent(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	b.handle(announcement(mambanet.Identity{Manufacturer: 1, Product: 13, Unique: 1}, mambanet.ServiceValid|mambanet.ServiceEngine), start)
@@ -465,10 +450,7 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 func TestOldMessageBeforeLoading(t *testing.T) {
 	t.Parallel()
 	const button = 1044
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.missing = true, start.Add(-time.Minute)
 	for i, n := range b.nodes {

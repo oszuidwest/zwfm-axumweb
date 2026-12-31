@@ -97,8 +97,9 @@ type node struct {
 	mambanet.Node
 	panel Panel
 	kind  panel.Kind
-	// ready tells that the engine has loaded this panel. Until then it ignores
-	// everything the panel sends, also when the address is already valid.
+	// ready tells that the engine has sent a value since the panel got its address.
+	// Until it has loaded the panel it ignores everything the panel sends. After a
+	// short silence the value can be an old one, see limits.load.
 	ready   bool
 	values  map[uint16]any
 	faders  map[uint16]int  // newest position that still has to be sent
