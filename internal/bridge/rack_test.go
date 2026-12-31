@@ -115,6 +115,7 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 	operate(t, s, 2, onButton, 0)
 	eventually(t, "the module switches", func() bool { return r.Module(5).On != on })
 
+	eventually(t, "the red light is off", func() bool { return s.viewer.has(Update{4, 1041, 0.0}) })
 	// Module 1 is off. It goes on, and the console restarts while the button is
 	// held, which switches all modules off. The release must not put it on air.
 	operate(t, s, 1, onButton, 1)
@@ -127,6 +128,7 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded(t, s)
+	eventually(t, "the red light goes off", func() bool { return s.viewer.has(Update{4, 1041, 0.0}) })
 	s.viewer.mu.Lock()
 	if !slices.Contains(s.viewer.states[before:], State{Problem: problemNoConnection}) {
 		t.Error("the loss of the console did not show")

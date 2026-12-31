@@ -43,7 +43,11 @@ type fakeSurface struct {
 }
 
 func (f *fakeSurface) Panels() []bridge.Panel {
-	return []bridge.Panel{{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10}, {N: 2, Kind: "monitor", Title: "Monitor"}}
+	return []bridge.Panel{
+		{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10},
+		{N: 2, Kind: "monitor", Title: "Monitor"},
+		{N: 3, Kind: "meter", Title: "Meters", Configured: true},
+	}
 }
 
 func (f *fakeSurface) Subscribe(sub func(bridge.State, []bridge.Update)) func() {
@@ -229,7 +233,7 @@ func (e *env) eventually(t *testing.T, limit time.Duration, want []operation) {
 
 func TestFirstMessages(t *testing.T) {
 	t.Parallel()
-	labels := Labels{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 9: {1024: "unknown panel"}}
+	labels := Labels{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 3: {1055: "module"}, 9: {1024: "unknown panel"}}
 	e := start(t, labels,
 		bridge.Update{Panel: 1, Object: 1104, Value: 512.0},
 		bridge.Update{Panel: 1, Object: 1024, Value: "PRESENT."},
@@ -237,6 +241,11 @@ func TestFirstMessages(t *testing.T) {
 		bridge.Update{Panel: 2, Object: 1086, Value: 1.0},
 		bridge.Update{Panel: 2, Object: 1087, Value: "name"},
 		bridge.Update{Panel: 2, Object: 1088, Value: "code"},
+		bridge.Update{Panel: 3, Object: 1024, Value: -3.0},
+		bridge.Update{Panel: 3, Object: 1048, Value: 1.0},
+		bridge.Update{Panel: 3, Object: 1055, Value: "Mic"},
+		bridge.Update{Panel: 3, Object: 1094, Value: 1.0},
+		bridge.Update{Panel: 3, Object: 1096, Value: -6.0},
 	)
 	b := e.dial(t)
 	b.until("first values", func(m message) bool { return m.T == "set" })
@@ -244,6 +253,7 @@ func TestFirstMessages(t *testing.T) {
 	wantPanels := []any{
 		map[string]any{"n": 1.0, "kind": "fader", "title": "Modules 1-4", "configured": true, "top": 10.0},
 		map[string]any{"n": 2.0, "kind": "monitor", "title": "Monitor", "configured": false, "top": 0.0},
+		map[string]any{"n": 3.0, "kind": "meter", "title": "Meters", "configured": true, "top": 0.0},
 	}
 	if want := (message{T: "me", Name: "Demo", Role: "manage", Station: "Radio Example", Demo: true}); b.seen[0] != want {
 		t.Errorf("first message %+v, want %+v", b.seen[0], want)
@@ -268,7 +278,7 @@ func TestFirstMessages(t *testing.T) {
 	if want := map[key]any{{1, 1056}: "PFL", {2, 1024}: "CRM"}; !maps.Equal(labelled, want) {
 		t.Errorf("labels %v, want %v", labelled, want)
 	}
-	if want := map[key]any{{1, 1104}: 512.0, {1, 1024}: "PRESENT.", {1, 1087}: 1.0}; !maps.Equal(sets, want) {
+	if want := map[key]any{{1, 1104}: 512.0, {1, 1024}: "PRESENT.", {1, 1087}: 1.0, {3, 1024}: -3.0, {3, 1048}: 1.0, {3, 1094}: 1.0}; !maps.Equal(sets, want) {
 		t.Errorf("values %v, want %v", sets, want)
 	}
 	if i := slices.IndexFunc(b.seen, func(m message) bool { return m.T == "status" }); !b.seen[i].Rack || b.seen[i].Operating || b.seen[i].Busy {
@@ -335,8 +345,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	if got, want := slices.Compact(order), []string{"panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
-	if list := b.seen[0].V.([]any); len(list) != 2 {
-		t.Errorf("%d panels, want 2", len(list))
+	if list := b.seen[0].V.([]any); len(list) != len(surface.Panels()) {
+		t.Errorf("%d panels, want %d", len(list), len(surface.Panels()))
 	}
 	if !last.Rack || last.Problem != "" || last.Operating {
 		t.Errorf("last status %+v, want the new console in view mode", last)
@@ -625,7 +635,7 @@ func TestShortLossOfTheConsoleIsVisible(t *testing.T) {
 	}
 }
 
-func TestCardReaderIsNeverForwarded(t *testing.T) {
+func TestHiddenOperationsAreNeverForwarded(t *testing.T) {
 	t.Parallel()
 	e := start(t, nil)
 	b := e.dial(t)
@@ -634,6 +644,7 @@ func TestCardReaderIsNeverForwarded(t *testing.T) {
 	for object := uint16(1086); object <= 1088; object++ {
 		b.sensor(2, object, 1)
 	}
+	b.sensor(3, 1067, 1) // meter EQ on/off
 	b.sensor(1, 1086, 0) // a led on a fader panel: up to the bridge
 	e.eventually(t, time.Second, []operation{{1, 1086, 0}})
 	e.Close()

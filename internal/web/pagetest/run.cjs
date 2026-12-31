@@ -344,8 +344,14 @@ const parts = {
     check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
     await send({ t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] }, status());
     check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
-    await send({ t: "set", n: 4, o: 1024, v: 0 }, { t: "set", n: 4, o: 1041, v: 1 });
+    await send(set(1024, 0, 4), set(1041, 1, 4));
     check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await p.locator(".reds .on").count() === 1 && await p.locator(".sign.on").count() === 1);
+    await send(set(1050, 1, 4), set(1051, 99, 4), set(1052, 30, 4));
+    check("end time without an hour", (await p.innerText(".facts")).includes("xx:30:00"), await p.innerText(".facts"));
+    await p.click('#toggles [data-n="4"]');
+    await send(set(1024, -50, 4), set(1041, 0, 4));
+    await p.click('#toggles [data-n="4"]');
+    check("reopened meters show silence and the light is out", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)" && await p.locator(".sign.on").count() === 0);
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
     check("no errors", !p.errors.length, p.errors);
