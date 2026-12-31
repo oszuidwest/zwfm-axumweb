@@ -1,6 +1,6 @@
 # How the parts fit together
 
-The program works with a D&R Axum that has fader or monitor panels with firmware 1 or 2. A station gives it one thing: the address of the console. The program finds the panels, their firmware versions and the button texts itself, and then shows the live state.
+The program works with a D&R Axum that has fader or monitor panels with firmware 1 or 2. A manager fills in the address of the console on the page. The program finds the panels, their firmware versions and the button texts itself, and then shows the live state.
 
 ## Packages
 
@@ -11,7 +11,7 @@ The protocol itself is in [mambanet-go](https://github.com/oszuidwest/mambanet-g
 | `internal/panel` | object tables of the panels | `mambanet` |
 | `internal/discover` | reads from the console's database which panels there are | nothing else |
 | `internal/bridge` | the one connection to the console (UDP), the nodes and the last known state | `mambanet`, `panel` |
-| `internal/web` | HTTP, WebSocket, who operates, releasing buttons | only the interface `Surface` below |
+| `internal/web` | HTTP, WebSocket, who operates, releasing buttons | `access`, and the interface `Surface` below |
 | `lab/rack` | a fake console for tests and for `-demo` | only the codec of `mambanet` |
 
 `lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides.
@@ -144,7 +144,7 @@ Rules:
 
 ## Login, rights and settings
 
-Package `access` lets people in. The login is the authorization code flow of OpenID Connect at Microsoft, with PKCE, for one tenant. The state, the nonce and the PKCE secret of a login under way are in a cookie, so only the browser that began can finish. The program gets the ID token straight from Microsoft over TLS and checks the issuer, the audience, the expiry and the nonce. It does not check the signature, which OpenID Connect Core allows for a token that comes straight from the token endpoint (3.1.3.7, point 6).
+Package `access` lets people in with the authorization code flow of OpenID Connect, with PKCE, for one Microsoft tenant. The state, the nonce and the PKCE secret of a login under way are in a cookie, so only the browser that began can finish. The program checks the issuer, the audience, the expiry and the nonce of the ID token. It does not check the signature, because the token comes straight from the token endpoint over TLS (OpenID Connect Core 3.1.3.7, point 6).
 
 An account is recognised by its object ID (`oid`), which never changes. The name and the account name (`preferred_username`) can change and are only shown.
 

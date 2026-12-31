@@ -179,14 +179,13 @@ func TestManage(t *testing.T) {
 	}
 }
 
-// Rights hold at once, also for a page that is already open.
+// A change of rights ends operating and releases a held button.
 func TestRightsOfAnOpenPage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	s.pingEvery = 50 * time.Millisecond
 	viewer := s.enter(t, sam)
 	b := s.connect(t, viewer.Client)
-	b.until("status", func(m message) bool { return m.T == "status" })
 	b.mustAnswer("no-right", false)
 	set := func(role access.Role, blocked bool) {
 		t.Helper()
@@ -194,12 +193,13 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	want := []operation{{1, 1040, 1}, {1, 1040, 0}}
 	hold := func() {
 		t.Helper()
 		b.mustOperate()
 		b.sensor(1, 1040, 1)
+		s.eventually(t, time.Second, want[:len(want)-1])
 	}
-	want := []operation{{1, 1040, 1}, {1, 1040, 0}}
 
 	set(access.Operate, false)
 	hold()
@@ -214,6 +214,7 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 		set(access.Operate, false)
 		viewer = s.enter(t, sam)
 		b = s.connect(t, viewer.Client)
+		want = append(want, want[:2]...)
 		hold()
 		end()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
@@ -226,7 +227,6 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 			t.Errorf("%s: still connected", name)
 		}
 		cancel()
-		want = append(want, want[:2]...)
 		s.eventually(t, time.Second, want)
 	}
 }

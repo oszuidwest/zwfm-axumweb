@@ -225,6 +225,9 @@ func TestLogoutAndExpiry(t *testing.T) {
 	}
 	s.mu.Unlock()
 	want(t, "used for longer than the maximum", get(t, c, s.url), "")
+
+	_, page := s.enter(t, entra.Person{ID: "id-desk", Account: "desk@example.org"})
+	want(t, "account without a name", page, "desk@example.org watch")
 }
 
 func TestLoginIsRefused(t *testing.T) {

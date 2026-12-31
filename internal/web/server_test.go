@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -628,10 +629,8 @@ func TestCardReaderIsNeverForwarded(t *testing.T) {
 	b.sensor(1, 1086, 0) // a led on a fader panel: up to the bridge
 	e.eventually(t, time.Second, []operation{{1, 1086, 0}})
 	e.Close()
-	for _, secret := range []string{"1086", "1087", "1088"} {
-		if strings.Contains(e.log.String(), secret) {
-			t.Errorf("%s is in the log", secret)
-		}
+	if found := regexp.MustCompile(`\b108[678]\b`).FindString(e.log.String()); found != "" { // the port of the browser may end in it
+		t.Errorf("%s is in the log", found)
 	}
 }
 

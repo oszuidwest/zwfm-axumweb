@@ -28,7 +28,7 @@
     $("logins").replaceChildren(...logins.map(l => {
       const row = el("li");
       el("time", row, when(l.time));
-      el("span", row, l.name || l.email).title = l.email;
+      el("span", row, l.name).title = l.email;
       return row;
     }));
   }
@@ -36,7 +36,7 @@
   function person(user) {
     const row = el("tr");
     const name = el("td", row);
-    el("strong", name, user.name || user.email);
+    el("strong", name, user.name);
     el("small", name, user.email);
     const role = el("select", el("td", row));
     for (const r of ["watch", "operate", "manage"]) el("option", role, t("role." + r)).value = r;

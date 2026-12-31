@@ -250,4 +250,4 @@ document.title = Axum.t("pageTitle");
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = Axum.t(e.dataset.t);
 for (const e of document.querySelectorAll("[data-t-label]")) e.setAttribute("aria-label", Axum.t(e.dataset.tLabel));
 /* The colour of the station, only in the bar and on the login page. */
-Axum.brand = ({ color }) => { if (color) document.documentElement.style.setProperty("--brand", color); };
+Axum.brand = ({ color }) => { document.documentElement.style.setProperty("--brand", color); };

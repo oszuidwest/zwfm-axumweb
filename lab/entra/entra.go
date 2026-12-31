@@ -27,13 +27,12 @@ type Person struct{ ID, Name, Account string }
 
 // Entra is a login that asks nothing: Next is who logs in.
 type Entra struct {
-	URL string
+	*httptest.Server
 
 	mu     sync.Mutex
 	next   Person
 	change func(claims map[string]any)
 	codes  map[string]grant
-	server *httptest.Server
 }
 
 type grant struct {
@@ -47,13 +46,9 @@ func Start() *Entra {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /"+Tenant+"/oauth2/v2.0/authorize", e.authorize)
 	mux.HandleFunc("POST /"+Tenant+"/oauth2/v2.0/token", e.token)
-	e.server = httptest.NewServer(mux)
-	e.URL = e.server.URL
+	e.Server = httptest.NewServer(mux)
 	return e
 }
-
-// Close stops serving.
-func (e *Entra) Close() { e.server.Close() }
 
 // Next sets who logs in from now on.
 func (e *Entra) Next(p Person) {

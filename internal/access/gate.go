@@ -3,6 +3,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -313,5 +314,6 @@ func (g *Gate) read(token, nonce string) (*claims, error) {
 	case c.ID == "" || c.Account == "":
 		return nil, errors.New("ID token does not say who it is")
 	}
+	c.Name = cmp.Or(c.Name, c.Account) // the name is optional
 	return &c, nil
 }

@@ -87,7 +87,6 @@
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
       answer(text);
-      if (code === "busy") $("ask-ok").focus();
     }
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
@@ -203,7 +202,7 @@
     notice("");
     answer("");
     updateDialog();
-    dialog.showModal();                        // with the focus on Cancel: a key that is held must not take over
+    dialog.showModal();                        // with the focus on Cancel
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();
@@ -230,6 +229,7 @@
     updateDialog();
   }
   function updateDialog() {
+    if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
     $("ask-busy").hidden = !state.busy;
     $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
     $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");

@@ -355,7 +355,7 @@ const parts = {
     }
     reply = msg => msg.takeover ? [status({ operating: true })] : [notice("busy")];
     await ask();
-    check("refusal busy: offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.evaluate(() => document.activeElement.id) === "ask-ok");
+    check("refusal busy: offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     await p.click("#ask-ok"); await p.waitForTimeout(80);
     check("taken over: operating", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
     await send(notice("taken-over")); await send(status({ busy: true }));
