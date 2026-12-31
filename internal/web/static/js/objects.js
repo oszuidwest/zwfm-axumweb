@@ -37,7 +37,7 @@ Axum.METER = {
   micTimer: 1094,
 };
 
-/* Fader position (0-1023) to dB: points from the console's default table, linear in between.
+/* Fader position (0-1023) to dB, close to the console's default table: straight lines between these points.
    The table is for a panel with +10 dB at the top; with 0 dB at the top everything is 10 dB lower. */
 Axum.CURVE = [[0, -138], [40, -60], [107, -50], [153, -40], [285, -30], [408, -20], [536, -10], [648, -5], [815, 0], [913, 5], [1021, 10]];
 Axum.interpolate = (points, x) => {

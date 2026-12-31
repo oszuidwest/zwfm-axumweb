@@ -199,7 +199,7 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
 | `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up; with a second one its eight follow |
 | `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two |
 | `display` | the two lines of the display. What they show is a setting of the console |
-| `open` | the fader is above -80 dB, which is when the console counts it as open. It says nothing about the *On* button |
+| `open` | the fader is above -80 dB, which is when the console counts it as open. Steps of the encoder can bring it just below that without another position; it then still counts as open here. It says nothing about the *On* button |
 | `level` | level of the fader in dB, as the page shows it; `null` when it is not open |
 | `on` | texts of the buttons that are on for the console, whatever their colour. A button without a text is left out |
 
