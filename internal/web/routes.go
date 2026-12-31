@@ -62,7 +62,7 @@ func (s *Server) routes() *http.ServeMux {
 	}))
 	mux.HandleFunc("PATCH /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct{ Console, Station, Color *string }
-		if !read(w, r, &n) {
+		if !s.readChange(w, r, &n) {
 			return
 		}
 		if s.gate.Demo() { // the demo must never contact a real console
@@ -75,7 +75,7 @@ func (s *Server) routes() *http.ServeMux {
 			Role    access.Role `json:"role"`
 			Blocked *bool       `json:"blocked"`
 		}
-		if !read(w, r, &n) {
+		if !s.readChange(w, r, &n) {
 			return
 		}
 		s.answer(w, s.gate.Store().SetUser(r.PathValue("id"), n.Role, n.Blocked))
@@ -133,11 +133,17 @@ func reply(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v) // the browser may be gone
 }
 
-func read(w http.ResponseWriter, r *http.Request, v any) bool {
+// readChange reads what a manager changes. It can arrive long after its headers, so the
+// rights are checked again.
+func (s *Server) readChange(w http.ResponseWriter, r *http.Request, v any) bool {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		http.Error(w, "invalid", http.StatusBadRequest)
+		return false
+	}
+	if user, ok := s.gate.Check(s.gate.Token(r)); !ok || user.Role != access.Manage {
+		http.Error(w, "only for managers", http.StatusForbidden)
 		return false
 	}
 	return true

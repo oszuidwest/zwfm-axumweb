@@ -231,6 +231,35 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 	}
 }
 
+// during runs when the program reads the body of a request.
+type during func()
+
+func (f during) Read([]byte) (int, error) { f(); return 0, io.EOF }
+
+func TestRightsWhileTheRequestArrives(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	manager := s.enter(t, sam)
+	set := func(role access.Role) {
+		if err := s.gate.Store().SetUser(sam.ID, role, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	for path, body := range map[string]string{"/api/manage/users/" + sam.ID: `{"role":"manage"}`, "/api/manage/settings": `{"station":"Late"}`} {
+		set(access.Manage)
+		demoted := during(func() { set(access.Watch) })
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPatch, s.page+path, io.MultiReader(demoted, strings.NewReader(body)))
+		for _, c := range manager.Jar.Cookies(r.URL) {
+			r.AddCookie(c)
+		}
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if d := s.gate.Store().Data(); w.Code != http.StatusForbidden || d.Users[0].Role != access.Watch || d.Settings.Station != "" {
+			t.Errorf("%s: status %d, %+v", path, w.Code, d)
+		}
+	}
+}
+
 func TestAddressOfThePage(t *testing.T) {
 	t.Parallel()
 	s := open(t)
