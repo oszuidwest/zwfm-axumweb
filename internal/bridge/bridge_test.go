@@ -548,7 +548,7 @@ func TestLostRelease(t *testing.T) {
 			releases := func() int {
 				count := 0
 				for _, m := range b.outgoing() {
-					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button && o.Value.Data[0] == 0 {
+					if o, err := mambanet.ParseObject(m.Data); err == nil && o.Action == mambanet.SensorChanged && o.Number == button && o.Data[0] == 0 {
 						count++
 					}
 				}
