@@ -29,7 +29,7 @@ With another reverse proxy, leave `cloudflared` out of `docker-compose.yml` and 
 
 The management page tells when there is a new version. To update, run `docker compose pull` and `docker compose up -d`. The settings, people and login history are in the volume `data`, not encrypted, and stay.
 
-For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs; `console` tells whether the panels can be operated.
+For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs, so let your monitoring look for `"console":true`: then the panels can be operated.
 
 Operating is live: a fader you move in the browser moves on the air. Do the first test at a quiet moment.
 
@@ -81,7 +81,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Development
 
-`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. It keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
+`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
 
 `go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
 

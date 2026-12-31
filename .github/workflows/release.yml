@@ -1,5 +1,4 @@
 ---
-# `body` job strips the v-prefix for the docker pull line (GHA expressions can't slice).
 name: Release
 
 "on":
@@ -16,32 +15,13 @@ permissions:
   contents: read
 
 jobs:
-  body:
-    runs-on: ubuntu-latest
-    outputs:
-      text: ${{ steps.compute.outputs.text }}
-    steps:
-      - id: compute
-        env:
-          INPUT_VERSION: ${{ inputs.version }}
-          REF_NAME: ${{ github.ref_name }}
-        run: |
-          VERSION="${INPUT_VERSION:-$REF_NAME}"
-          {
-            echo 'text<<RELEASE_BODY_EOF'
-            echo "**Docker**: \`docker pull ghcr.io/oszuidwest/zwfm-axumweb:${VERSION#v}\`"
-            echo 'RELEASE_BODY_EOF'
-          } >> "$GITHUB_OUTPUT"
-
   release:
-    needs: body
     uses: oszuidwest/.github-templates/.github/workflows/go-release.yml@v3
     with:
       project-name: axumweb
       ldflags-target: github.com/oszuidwest/zwfm-axumweb/internal/web
       build-matrix: '[{"os":"linux","arch":"amd64"},{"os":"linux","arch":"arm64"}]'
       version: ${{ inputs.version }}
-      release-body: ${{ needs.body.outputs.text }}
     permissions:
       contents: write
 
