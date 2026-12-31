@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -257,6 +258,27 @@ func TestRightsWhileTheRequestArrives(t *testing.T) {
 		if d := s.gate.Store().Data(); w.Code != http.StatusForbidden || d.Users[0].Role != access.Watch || d.Settings.Station != "" {
 			t.Errorf("%s: status %d, %+v", path, w.Code, d)
 		}
+	}
+}
+
+func TestLostRoleStaysLost(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	manager, other := s.enter(t, boss), s.enter(t, sam)
+	role := "/api/manage/users/" + sam.ID
+	manager.do("PATCH", role, `{"role":"manage"}`)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 { // keeps asking for the role
+				other.do("PATCH", role, `{"role":"manage"}`)
+			}
+		})
+	}
+	manager.do("PATCH", role, `{"role":"watch"}`)
+	wg.Wait()
+	if status, _ := other.do("GET", "/api/manage", ""); status != http.StatusForbidden {
+		t.Errorf("status %d after losing the role", status)
 	}
 }
 

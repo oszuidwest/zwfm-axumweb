@@ -100,6 +100,7 @@ type Server struct {
 	ctx      context.Context // ends when the server closes
 	cancel   context.CancelFunc
 	handlers sync.WaitGroup
+	changing sync.Mutex // held while a change of a manager is applied
 
 	// Time limits. Only tests change them.
 	flushEvery time.Duration

@@ -15,6 +15,8 @@ import (
 
 const maxBody = 4096
 
+var errNoManager = errors.New("only for managers")
+
 var loginPage = template.Must(template.ParseFS(static, "static/login.html"))
 
 func (s *Server) routes() *http.ServeMux {
@@ -62,23 +64,19 @@ func (s *Server) routes() *http.ServeMux {
 	}))
 	mux.HandleFunc("PATCH /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct{ Console, Station, Color *string }
-		if !s.readChange(w, r, &n) {
-			return
-		}
-		if s.gate.Demo() { // the demo must never contact a real console
-			n.Console = nil
-		}
-		s.answer(w, s.gate.Store().SetSettings(n.Console, n.Station, n.Color))
+		s.change(w, r, &n, func() error {
+			if s.gate.Demo() { // the demo must never contact a real console
+				n.Console = nil
+			}
+			return s.gate.Store().SetSettings(n.Console, n.Station, n.Color)
+		})
 	}))
 	mux.HandleFunc("PATCH /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct {
 			Role    access.Role `json:"role"`
 			Blocked *bool       `json:"blocked"`
 		}
-		if !s.readChange(w, r, &n) {
-			return
-		}
-		s.answer(w, s.gate.Store().SetUser(r.PathValue("id"), n.Role, n.Blocked))
+		s.change(w, r, &n, func() error { return s.gate.Store().SetUser(r.PathValue("id"), n.Role, n.Blocked) })
 	}))
 	return mux
 }
@@ -109,7 +107,7 @@ func (s *Server) allow(role access.Role, next http.HandlerFunc) http.HandlerFunc
 		case !ok:
 			http.Error(w, "not logged in", http.StatusUnauthorized)
 		case role == access.Manage && user.Role != access.Manage:
-			http.Error(w, "only for managers", http.StatusForbidden)
+			http.Error(w, errNoManager.Error(), http.StatusForbidden)
 		default:
 			next(w, r)
 		}
@@ -133,25 +131,25 @@ func reply(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v) // the browser may be gone
 }
 
-// readChange reads what a manager changes. It can arrive long after its headers, so the
-// rights are checked again.
-func (s *Server) readChange(w http.ResponseWriter, r *http.Request, v any) bool {
+// change reads what a manager changes into v, applies it and tells how it went. The page has
+// a sentence for each status. A manager who just lost the role must not be able to undo
+// that with a request that was under way, so the rights are checked again, one change at a time.
+func (s *Server) change(w http.ResponseWriter, r *http.Request, v any, apply func() error) {
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
 	d.DisallowUnknownFields()
 	if err := d.Decode(v); err != nil {
 		http.Error(w, "invalid", http.StatusBadRequest)
-		return false
+		return
 	}
-	if user, ok := s.gate.Check(s.gate.Token(r)); !ok || user.Role != access.Manage {
-		http.Error(w, "only for managers", http.StatusForbidden)
-		return false
+	s.changing.Lock()
+	err := errNoManager
+	if user, ok := s.gate.Check(s.gate.Token(r)); ok && user.Role == access.Manage {
+		err = apply()
 	}
-	return true
-}
-
-// answer tells how a change went. The page has a sentence for each status.
-func (s *Server) answer(w http.ResponseWriter, err error) {
+	s.changing.Unlock() // before the answer, because sending that can take long
 	switch {
+	case errors.Is(err, errNoManager):
+		http.Error(w, err.Error(), http.StatusForbidden)
 	case err == nil:
 		reply(w, s.gate.Store().Data())
 	case errors.Is(err, access.ErrInvalid):
