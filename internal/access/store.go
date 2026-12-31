@@ -171,21 +171,26 @@ func (s *Store) Data() Data {
 // Settings returns the settings.
 func (s *Store) Settings() Settings { return s.data.Load().Settings }
 
-// SetSettings checks and keeps the settings.
-func (s *Store) SetSettings(n Settings) error {
-	n.Console, n.Station = strings.TrimSpace(n.Console), strings.TrimSpace(n.Station)
-	if n.Console != "" && !hostPattern.MatchString(n.Console) || n.Color != "" && !colorPattern.MatchString(n.Color) ||
-		len([]rune(n.Station)) > maxStation {
-		return ErrInvalid
-	}
+// SetSettings checks and keeps the settings. What is nil stays as it is, because another
+// manager may just have changed that.
+func (s *Store) SetSettings(console, station, color *string) error {
 	return s.change(func(d *Data) error {
-		d.Settings = n
+		n := &d.Settings
+		for setting, value := range map[*string]*string{&n.Console: console, &n.Station: station, &n.Color: color} {
+			if value != nil {
+				*setting = strings.TrimSpace(*value)
+			}
+		}
+		if n.Console != "" && !hostPattern.MatchString(n.Console) || n.Color != "" && !colorPattern.MatchString(n.Color) ||
+			len([]rune(n.Station)) > maxStation {
+			return ErrInvalid
+		}
 		return nil
 	})
 }
 
 // SetUser changes the role of a user, or whether they are blocked. An empty role and a
-// nil blocked stay as they are, because another manager may just have changed that.
+// nil blocked stay as they are.
 func (s *Store) SetUser(id string, role Role, blocked *bool) error {
 	if role != "" && role != Watch && role != Operate && role != Manage {
 		return ErrInvalid

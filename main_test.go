@@ -335,7 +335,7 @@ func TestAddressChanges(t *testing.T) {
 	b, stop := begin(t, config{localPort: ownPort(3), refreshEvery: time.Minute}, gate, db, io.Discard)
 	b.wait("no address yet", func(m message) bool { return m["problem"] == "no-address-set" })
 	for i, console := range consoles {
-		if err := gate.Store().SetSettings(access.Settings{Console: console.Addr()}); err != nil {
+		if err := gate.Store().SetSettings(new(console.Addr()), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 		if i > 0 {
@@ -357,6 +357,7 @@ func TestLoadConfig(t *testing.T) {
 		{"complete", "", "", ""},
 		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", ""},
 		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", ""},
+		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443?", ""},
 		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
 		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
@@ -377,7 +378,7 @@ func TestLoadConfig(t *testing.T) {
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
 			if tt.want == "" {
-				if err != nil || cfg.listen != defaultListen || cfg.login.URL.Path != "" || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+				if err != nil || cfg.listen != defaultListen || !slices.Contains([]string{"https://axum.example.org", "http://localhost:8094"}, cfg.login.URL.String()) || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

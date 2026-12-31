@@ -60,7 +60,7 @@
     event.preventDefault();
     if (!held) return ask();
     const changed = [...event.target.querySelectorAll("input")].filter(i => i.value !== i.defaultValue);
-    ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.value === NO_COLOR ? "" : i.value])));
+    ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.type === "color" && i.value === NO_COLOR ? "" : i.value])));
   };
   document.onvisibilitychange = () => { if (!document.hidden) ask(); };   // somebody else may have logged in, in another tab
   ask();

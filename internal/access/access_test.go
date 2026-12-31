@@ -318,11 +318,11 @@ func TestSettings(t *testing.T) {
 	for _, bad := range []Settings{
 		{Console: "http://192.0.2.1"}, {Console: "192.0.2.1/x"}, {Console: "a b"}, {Color: "red"}, {Color: "#12345"}, {Station: strings.Repeat("x", 41)},
 	} {
-		if err := s.SetSettings(bad); !errors.Is(err, ErrInvalid) {
+		if err := s.SetSettings(&bad.Console, &bad.Station, &bad.Color); !errors.Is(err, ErrInvalid) {
 			t.Errorf("%+v: %v", bad, err)
 		}
 	}
-	if err := s.SetSettings(Settings{Console: " 192.0.2.1 ", Station: "Radio Één", Color: "#1f56c8"}); err != nil {
+	if err := errors.Join(s.SetSettings(new(" 192.0.2.1 "), nil, new("#1f56c8")), s.SetSettings(nil, new("Radio Één"), nil)); err != nil {
 		t.Fatal(err)
 	}
 	again, err := Open(file, "")
@@ -337,7 +337,7 @@ func TestSettings(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSettings(Settings{Station: "Lost"}); err == nil {
+	if err := s.SetSettings(nil, new("Lost"), nil); err == nil {
 		t.Error("no error without a folder")
 	}
 	want(t, "station", s.Settings().Station, "Radio Één")

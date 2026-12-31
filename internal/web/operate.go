@@ -113,12 +113,12 @@ func (s *Server) setOperator(next *client, notice string) {
 // recheck ends operating when the user lost the right to. It returns an error when
 // they may not even watch: logged out, blocked or too long ago.
 func (s *Server) recheck(c *client) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	user, ok := s.gate.Check(c.token)
 	if !ok {
 		return errors.New("no longer logged in") // leave ends operating
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.operator == c && !user.Role.MayOperate() {
 		s.setOperator(nil, "no-right")
 	}

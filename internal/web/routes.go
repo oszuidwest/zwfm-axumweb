@@ -61,14 +61,14 @@ func (s *Server) routes() *http.ServeMux {
 		reply(w, s.gate.Store().Data())
 	}))
 	mux.HandleFunc("PATCH /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
-		n := s.gate.Store().Settings() // what is not sent stays
+		var n struct{ Console, Station, Color *string }
 		if !read(w, r, &n) {
 			return
 		}
 		if s.gate.Demo() { // the demo must never contact a real console
-			n.Console = s.gate.Store().Settings().Console
+			n.Console = nil
 		}
-		s.answer(w, s.gate.Store().SetSettings(n))
+		s.answer(w, s.gate.Store().SetSettings(n.Console, n.Station, n.Color))
 	}))
 	mux.HandleFunc("PATCH /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
 		var n struct {

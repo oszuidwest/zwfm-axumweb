@@ -82,7 +82,7 @@ func loadConfig(env func(string) string) (config, error) {
 		u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {
 		return cfg, fmt.Errorf("AXUMWEB_URL %q must be like https://axum.example.org; Microsoft only allows http for localhost", address)
 	}
-	cfg.login.URL = u
+	cfg.login.URL = &url.URL{Scheme: u.Scheme, Host: strings.TrimSuffix(u.Host, ":443")} // as a browser sends it
 	return cfg, nil
 }
 
