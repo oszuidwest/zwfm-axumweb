@@ -221,7 +221,7 @@ Axum.Simulator = class {
       this.set(m.n, FBP.led(m.s, 0), level > -16 ? 1 : 0);
       if (m.on && m.pos > 25) sum += 10 ** ((level + Axum.positionToDb(m.pos, 10)) / 10);
     }
-    const db = sum ? 10 * Math.log10(sum) : -70;
+    const db = 10 * Math.log10(sum) + 20; // zero gives -Infinity, clamped to -50 below
     const wobble = () => Math.round((Math.max(-50, Math.min(5, db + Math.random() * 1.5))) * 10) / 10;
     const pan = Math.random() < 0.15;
     for (const n of this.meterPanels) {

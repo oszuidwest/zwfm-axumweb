@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml/badge.svg)](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml)
 
-Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. People log in with their Microsoft account. It runs in Docker on a Linux computer.
+Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. It also shows the meters and the red lights. People log in with their Microsoft account. It runs in Docker on a Linux computer.
 
 It reads from the console which panels there are and what the buttons are called. It only reads from the console's database.
 
@@ -76,8 +76,8 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - A button can stay on if the network fails as you release it, or if a manager changes the address while the console is away with a button held. Look at the console itself and press the button once if it is still on.
 - If the engine of the console restarts within 4 seconds while a button is held, releasing that button can switch a module on.
 - The console does not know who moves a fader. The browser and the desk can work against each other; the last movement wins.
-- It knows fader and monitor panels with firmware 1 or 2. Other versions are left out.
-- Meter panels are not supported yet and are left out. The card reader of the monitor panel is left out on purpose.
+- It knows fader and monitor panels with firmware 1 or 2, and meter panels with firmware 8. Other versions are left out.
+- The card reader of the monitor panel is left out on purpose. So are the settings of the selected module and the small meters on the meter panel.
 
 ## Development
 

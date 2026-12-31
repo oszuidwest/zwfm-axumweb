@@ -1,23 +1,20 @@
 "use strict";
-/* Meter panel: level, phase, red lights and clock. Separate from the rest: without a panel of
+/* Meter panel: red lights, clock, levels and phase. Separate from the rest: without a panel of
    kind "meter" nothing is built here and no animation runs. */
 {
-  const { METER, el, t } = Axum;
+  const { METER, el, place, t } = Axum;
   const MIN = -50, MAX = 5;
-  const OFFSET = 20;                           // the meter shows the level the console sends plus 20 dB
   const FALL = 15;                             // dB per second
   const HOLD_MS = 1500;
-  /* Scale in percent of the height: fine at the top, coarse at the bottom, like a DIN meter. */
-  const SCALE = [[-50, 0], [-40, 7], [-30, 16], [-20, 31], [-10, 55], [-5, 70], [0, 85], [5, 100]];
-  const height = db => Axum.interpolate(SCALE, db);
-  const clamp = v => Number.isFinite(v) ? Math.max(MIN, Math.min(MAX, v + OFFSET)) : MIN;
+  const height = db => Axum.interpolate(METER.scale, db);
+  const clamp = v => Number.isFinite(v) ? Math.max(MIN, Math.min(MAX, v)) : MIN;
   const two = v => String(Math.max(0, Math.round(v || 0))).padStart(2, "0");
   const minutes = sec => Math.floor(sec / 60) + ":" + two(Math.floor(sec % 60));
 
   let bars = [], phases = [], ticks = [], frameId = 0, last = 0;
 
-  function bar(parent, store, n, o) {
-    const root = el("div", "level", parent);
+  function bar(parent, store, n, o, x, y, h) {
+    const root = place(el("div", "level", parent), x - 5, y, 10, h);
     const cover = el("div", "cover", root), peak = el("div", "peak", root);
     const b = { cover, peak, target: MIN, value: MIN, hold: MIN, heldAt: 0, shown: null, shownHold: null };
     store.watch(n, o, v => { b.target = clamp(v); });
@@ -39,108 +36,87 @@
       if (p.value === p.target) continue;
       const step = 2.5 * dt;
       p.value = Math.abs(p.target - p.value) <= step ? p.target : p.value + Math.sign(p.target - p.value) * step;
-      p.hand.style.transform = `translateX(${(2 - p.value) / 2 * 100}%)`;
+      p.mark.style.transform = `translateX(${(2 - p.value) / 2 * 61}px)`;
+      p.mark.classList.toggle("out", p.value > 1);
     }
     frameId = requestAnimationFrame(draw);
   }
 
-  function clock(parent, store, n) {
-    const box = el("div", "clock", parent);
-    const dots = Array.from({ length: 60 }, (_, i) => {
-      const a = i * 6 * Math.PI / 180;
-      return `<circle cx="${(60 + 51 * Math.sin(a)).toFixed(2)}" cy="${(60 - 51 * Math.cos(a)).toFixed(2)}" r="${i % 5 ? 1.3 : 2.2}"/>`;
-    }).join("");
-    box.innerHTML = `<svg viewBox="0 0 120 120" role="img" aria-label="${t("clock")}">${dots}<text class="hm" x="60" y="63"></text><text class="s" x="60" y="80"></text></svg>`;
-    const svg = box.firstChild, circles = [...svg.querySelectorAll("circle")];
-    const hm = svg.querySelector(".hm"), s = svg.querySelector(".s");
-    const facts = el("dl", "facts", parent);
-    const fact = name => { const row = el("div", "", facts); el("dt", "", row, name); return { row, value: el("dd", "", row) }; };
-    const label = fact(t("mainSource")), end = fact(t("endTime")), count = fact(t("countDown")), mic = fact(t("micOpen"));
+  function clock(body, store, n) {
+    const face = place(el("div", "lcd clock", body), 21, 191, 204, 49), facts = place(el("div", "lcd", body), 31, 940, 184, 32);
+    face.translate = facts.translate = false;
+    face.setAttribute("role", "group");
+    face.setAttribute("aria-label", t("clock"));
+    const source = el("span", "", face), time = el("span", "", face), mic = el("span", "", facts), end = el("span", "", facts);
     const seen = {};
     let tick;
-    for (const key of ["dotsCountDown", "endEnabled", "endHour", "endMinute", "endSecond", "countDown", "micTimer"]) {
+    for (const key of ["endEnabled", "endHour", "endMinute", "endSecond", "countDown", "micTimer"]) {
       store.watch(n, METER[key], v => {
         if (key === "micTimer" && Boolean(v) !== Boolean(seen.micTimer)) seen.micSince = Date.now();
         seen[key] = v;
         tick?.();
       });
     }
-    store.watch(n, METER.mainLabel, v => { label.value.textContent = v ? String(v).trim() : "–"; });
+    store.watch(n, METER.mainLabel, v => { source.textContent = v ? String(v).trim() : ""; });
+    const line = (name, value) => name + value.padStart(19 - name.length);      // 19 characters fit
     tick = () => {
-      const now = new Date(), sec = now.getSeconds();
-      hm.textContent = two(now.getHours()) + ":" + two(now.getMinutes());
-      s.textContent = two(sec);
-      circles.forEach((c, i) => c.classList.toggle("on", seen.dotsCountDown ? i === 0 || i <= 60 - sec : i <= sec));
-      end.row.hidden = !seen.endEnabled;
-      end.value.textContent = [seen.endHour, seen.endMinute, seen.endSecond].map(two).join(":");
-      count.row.hidden = !(seen.countDown > 0);
-      count.value.textContent = Math.ceil(seen.countDown || 0) + " s";
-      mic.row.hidden = !seen.micTimer;
-      mic.value.textContent = minutes((Date.now() - seen.micSince) / 1000);
+      const now = new Date();
+      time.textContent = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join(":");
+      mic.textContent = seen.micTimer ? line(t("micOpen"), minutes((Date.now() - seen.micSince) / 1000)) : "";
+      const at = seen.endEnabled ? [seen.endHour >= 24 ? "xx" : two(seen.endHour), two(seen.endMinute), two(seen.endSecond)].join(":") : "";
+      const left = seen.countDown > 0 ? Math.ceil(seen.countDown) + "s" : "";
+      end.textContent = at || left ? line(t(at ? "endTime" : "countDown"), [at, left].filter(Boolean).join(" ")) : "";
     };
     ticks.push(tick);
     tick();
   }
 
-  function redlights(root, store, n) {
-    const box = el("div", "air", root);
-    const sign = el("div", "sign", box, "ON AIR");
+  function redlights(body, store, n) {
+    const sign = place(el("i", "sign", body, "ON AIR"), 20, 66, 205.5, 50);
+    sign.ariaHidden = "true";
     sign.translate = false;
-    const spoken = el("span", "sr", box);
+    const spoken = el("span", "sr", body);
     spoken.setAttribute("role", "status");
-    const row = el("ul", "reds", box);
+    const row = el("ul", "reds", body);
     const state = Array(8).fill(undefined);
     state.forEach((_, i) => {
-      const li = el("li", "", row);
-      el("span", "sr", li, t("redLight") + " ");
-      li.append(String(i + 1));
-      const text = el("span", "sr", li);
+      const li = place(el("li", "", row), 35.5 + 23.7 * i, 146, 9, 9);
+      const light = place(el("i", "led red", li), 0, 0, 9, 9), text = el("span", "sr", li);
       store.watch(n, METER.redlight(i + 1), v => {
         state[i] = v;
-        li.classList.toggle("on", Boolean(v));
-        text.textContent = " " + t(v ? "on" : "off");
+        light.classList.toggle("on", Boolean(v));
+        text.textContent = `${t("redLight")} ${i + 1}${v === undefined ? "" : " " + t(v ? "on" : "off")}`;
         const live = state.some(Boolean);
         sign.classList.toggle("on", live);
-        const words = t(live ? "onAir" : "notOnAir");
+        const words = live ? t("onAir") : state.includes(undefined) ? "" : t("notOnAir");   // only when all are known
         if (spoken.textContent !== words) spoken.textContent = words;
       });
     });
   }
 
+  function stereo(body, store, n, m, i) {
+    const { x, y, h } = Axum.art.STEREO[i];
+    const unit = el("div", "", body), names = m.labels.map(() => "");
+    unit.setAttribute("role", "img");
+    bar(unit, store, n, m.left, x - 28, y + 84, h);
+    bar(unit, store, n, m.right, x + 28, y + 84, h);
+    if (m.phase) {
+      const p = { mark: place(el("div", "mark", unit), x - 35, y + h + 115.5, 9, 5), target: 0, value: null };
+      store.watch(n, m.phase, v => { if (v === undefined || (v >= 0 && v <= 2)) p.target = v ?? 0; });
+      phases.push(p);
+    }
+    const show = Axum.display(unit, x - 38.3, y + 12);
+    m.labels.forEach((o, k) => store.watch(n, o, v => {
+      names[k] = show(k, v);
+      unit.setAttribute("aria-label", t("levelMeter", { nr: i + 1, names: names.join(" ") }).trim());
+    }));
+  }
+
   function meterPanel(panel, { store }) {
-    const n = panel.n;
-    const root = Axum.frame(panel, "meters");
-    redlights(root, store, n);
-    clock(el("div", "clock-row", root), store, n);
-    const row = el("div", "stereo-row", root);
-    METER.stereo.forEach((m, i) => {
-      const unit = el("div", "stereo", row);
-      unit.setAttribute("role", "img");
-      const names = m.labels.map(() => "");
-      const pair = el("div", "pair", unit);
-      bar(pair, store, n, m.left);
-      const scale = el("div", "scale", pair);
-      for (const [db, pct] of SCALE) {
-        if (db === MIN) continue;
-        el("span", "", scale, db > 0 ? "+" + db : String(db).replace("-", "−")).style.bottom = pct + "%";
-      }
-      bar(pair, store, n, m.right);
-      const phase = el("div", m.phase ? "phase" : "phase none", unit);
-      if (m.phase) {
-        const p = { hand: el("div", "hand", phase), target: 0, value: null };
-        store.watch(n, m.phase, v => { if (v === undefined || (v >= 0 && v <= 2)) p.target = v ?? 0; });
-        phases.push(p);
-      }
-      const text = el("div", "names", unit);
-      m.labels.forEach((o, k) => {
-        const line = el("span", "", text);
-        store.watch(n, o, v => {
-          names[k] = v ? String(v).trim() : "";
-          line.textContent = names[k];
-          unit.setAttribute("aria-label", t("levelMeter", { nr: i + 1, names: names.join(" ") }).trim());
-        });
-      });
-    });
+    const [root, body] = Axum.plate(panel, "crm meters", Axum.art.meter());
+    redlights(body, store, panel.n);
+    clock(body, store, panel.n);
+    METER.stereo.forEach((m, i) => stereo(body, store, panel.n, m, i));
     return root;
   }
 
@@ -149,7 +125,11 @@
     reset() { cancelAnimationFrame(frameId); frameId = 0; bars = []; phases = []; ticks = []; },
     /* visible: a meter panel is on screen and the values are current */
     run(visible) {
-      if (visible && bars.length && !frameId) { last = performance.now(); frameId = requestAnimationFrame(draw); }
+      if (visible && bars.length && !frameId) {
+        for (const b of bars) b.value = b.hold = b.target;
+        last = performance.now();
+        draw(last);
+      }
       if (!visible) { cancelAnimationFrame(frameId); frameId = 0; }
     },
     second() { ticks.forEach(tick => tick()); },

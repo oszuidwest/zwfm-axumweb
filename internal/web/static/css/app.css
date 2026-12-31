@@ -8,11 +8,9 @@
   --ink-2: #404347;
   --muted: #5f6368;
   --focus: #1f56c8;
-  --red: #d93a30;
   --green: #3fb55f;
   --yellow: #efc13b;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light;
 }
 * { box-sizing: border-box; }

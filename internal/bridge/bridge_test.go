@@ -903,7 +903,7 @@ func TestNew(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.DiscardHandler)
 	b, err := New(Config{Address: "console:34848", Panels: append([]PanelConfig{
-		{Kind: "meter", Unique: 5, Firmware: 8, Title: "Meters", Configured: true},
+		{Kind: "meter", Unique: 5, Firmware: 6, Title: "Older", Configured: true},
 		{Kind: "fader", Unique: 6, Firmware: 3, Title: "Newer", Configured: true},
 	}, testPanels...)}, logger)
 	if err != nil {
