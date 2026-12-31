@@ -62,5 +62,6 @@
     const changed = [...event.target.querySelectorAll("input")].filter(i => i.value !== i.defaultValue);
     ask("/settings", Object.fromEntries(changed.map(i => [i.name, i.value === NO_COLOR ? "" : i.value])));
   };
+  document.onvisibilitychange = () => { if (!document.hidden) ask(); };   // somebody may have logged out in another tab
   ask();
 }

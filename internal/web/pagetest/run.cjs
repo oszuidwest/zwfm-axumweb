@@ -477,6 +477,11 @@ const parts = {
     check("no errors", !p.errors.length, p.errors);
     await p.setViewportSize({ width: 390, height: 844 });
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
+    await p.route("**/api/manage", route => route.fulfill({ status: 401 }));
+    await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
+    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
+    check("logged out in another tab: to the login page", p.url().endsWith("/login"), p.url());
   },
 
   async "Languages and names"(check) {
