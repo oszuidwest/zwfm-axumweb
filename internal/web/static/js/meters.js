@@ -4,13 +4,12 @@
 {
   const { METER, el, t } = Axum;
   const MIN = -50, MAX = 5;
-  const OFFSET = 20;                           // the meter shows the level the console sends plus 20 dB
   const FALL = 15;                             // dB per second
   const HOLD_MS = 1500;
   /* Scale in percent of the height: fine at the top, coarse at the bottom, like a DIN meter. */
   const SCALE = [[-50, 0], [-40, 7], [-30, 16], [-20, 31], [-10, 55], [-5, 70], [0, 85], [5, 100]];
   const height = db => Axum.interpolate(SCALE, db);
-  const clamp = v => Number.isFinite(v) ? Math.max(MIN, Math.min(MAX, v + OFFSET)) : MIN;
+  const clamp = v => Number.isFinite(v) ? Math.max(MIN, Math.min(MAX, v)) : MIN;
   const two = v => String(Math.max(0, Math.round(v || 0))).padStart(2, "0");
   const minutes = sec => Math.floor(sec / 60) + ":" + two(Math.floor(sec % 60));
 

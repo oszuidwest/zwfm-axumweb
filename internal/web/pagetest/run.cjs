@@ -344,6 +344,8 @@ const parts = {
     check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
     await send({ t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] }, status());
     check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
+    await send({ t: "set", n: 4, o: 1024, v: 0 }, { t: "set", n: 4, o: 1041, v: 1 });
+    check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await p.locator(".reds .on").count() === 1 && await p.locator(".sign.on").count() === 1);
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
     check("no errors", !p.errors.length, p.errors);

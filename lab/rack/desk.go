@@ -4,6 +4,7 @@ package rack
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/oszuidwest/mambanet-go"
 )
@@ -205,6 +206,8 @@ func (r *Rack) valueOf(f function) *mambanet.Value {
 		return meterValue(m.Meter)
 	case meterText:
 		return text([]string{"Program", "Monitor"}[f.unit])
+	case redLight:
+		return state(r.microphoneOpen())
 	}
 	return nil
 }
@@ -223,6 +226,14 @@ func (r *Rack) programLevel() float32 {
 		}
 	}
 	return top
+}
+
+// microphoneOpen is what lights a red light: a source that has it assigned is in a module that
+// is on, with the fader open and on a bus (engine.c:14839-14973). Here those are Mic 1 and Mic 2.
+func (r *Rack) microphoneOpen() bool {
+	return slices.ContainsFunc(r.modules[:2], func(m Module) bool {
+		return m.On && m.Level > -80 && slices.Contains(m.Bus[:], true)
+	})
 }
 
 func (r *Rack) anyPFL() bool {

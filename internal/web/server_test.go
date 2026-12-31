@@ -658,18 +658,23 @@ func TestOtherOriginIsRefused(t *testing.T) {
 // The button numbers in this package must equal the object tables.
 func TestButtonsMatchThePanels(t *testing.T) {
 	t.Parallel()
-	for _, name := range []string{"fader", "monitor"} {
-		for _, firmware := range []byte{1, 2} {
+	for name, versions := range map[string][]byte{"fader": {1, 2}, "monitor": {1, 2}, "meter": {8}} {
+		for _, firmware := range versions {
 			kind, ok := panel.Lookup(name, firmware)
 			if !ok {
 				t.Fatalf("no table for %s firmware %d", name, firmware)
 			}
 			for i, o := range kind.Objects {
 				number := mambanet.FirstObject + uint16(i)
-				if got := isCard(name, number); got != kind.Private(number) {
-					t.Errorf("%s firmware %d: isCard(%d) is %v", name, firmware, number, got)
+				hidden := isHidden(name, number)
+				if name == "meter" { // nothing on it can be operated
+					if o.Sensor.Type != mambanet.NoData && !hidden {
+						t.Errorf("object %d of the meter panel can be operated", number)
+					}
+				} else if hidden != kind.Private(number) {
+					t.Errorf("%s firmware %d: isHidden(%d) is %v", name, firmware, number, hidden)
 				}
-				want := o.Sensor.Type == mambanet.State && !kind.Private(number)
+				want := o.Sensor.Type == mambanet.State && !hidden
 				if got := isButton(name, number); got != want {
 					t.Errorf("%s firmware %d: isButton(%d) is %v", name, firmware, number, got)
 				}

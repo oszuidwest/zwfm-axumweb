@@ -41,14 +41,13 @@ func octets(size int) mambanet.Range {
 // Lookup returns the table for a kind and firmware major version, or false when
 // there is none. Versions 1 and 2 have the same objects.
 func Lookup(kind string, firmware byte) (Kind, bool) {
-	if firmware != 1 && firmware != 2 {
-		return Kind{}, false
-	}
-	switch kind {
-	case "fader":
+	switch {
+	case kind == "fader" && (firmware == 1 || firmware == 2):
 		return fader(), true
-	case "monitor":
+	case kind == "monitor" && (firmware == 1 || firmware == 2):
 		return monitor(), true
+	case kind == "meter" && firmware == 8:
+		return meter(), true
 	}
 	return Kind{}, false
 }
@@ -108,5 +107,61 @@ func monitor() Kind {
 	add("Chipcard switch", 1, button, none)
 	add("Chipcard username", 0, octets(32), octets(32))
 	add("Chipcard password", 0, octets(16), octets(16))
+	return k
+}
+
+// meter is the meter panel: 136 objects.
+func meter() Kind {
+	k := Kind{Product: 1003, Description: "Axum-Meter Software node"}
+	text := mambanet.Range{Type: mambanet.Octets, Size: 8, Max: 127, Default: 20}
+	level := mambanet.Range{Type: mambanet.Float, Size: 2, Min: -50, Max: 5, Default: -50}
+	frequency := mambanet.Range{Type: mambanet.Uint, Size: 2, Min: 10, Max: 20000, Default: 80}
+	number := func(top float64) mambanet.Range { return mambanet.Range{Type: mambanet.Uint, Size: 1, Max: top} }
+	show := func(actuator mambanet.Range, descriptions ...string) {
+		for _, d := range descriptions {
+			k.Objects = append(k.Objects, mambanet.Object{Description: d, Actuator: actuator})
+		}
+	}
+	both := func(r mambanet.Range, description string) {
+		k.Objects = append(k.Objects, mambanet.Object{Description: description, Frequency: 1, Sensor: r, Actuator: r})
+	}
+	for i := 1; i <= 4; i++ {
+		show(level, fmt.Sprintf("Meter %d Left dB", i), fmt.Sprintf("Meter %d Right dB", i))
+		if i <= 2 {
+			show(mambanet.Range{Type: mambanet.Float, Size: 2, Max: 2}, fmt.Sprintf("Phase Meter %d", i))
+			show(text, fmt.Sprintf("Meter %d Label A", i), fmt.Sprintf("Meter %d Label B", i))
+		} else {
+			show(text, fmt.Sprintf("Meter %d Label", i))
+		}
+	}
+	show(text, "Main/Clock Label")
+	for i := 1; i <= 8; i++ {
+		show(light, fmt.Sprintf("Redlight %d", i))
+	}
+	show(light, "Second dot count down", "Program end time enable")
+	show(number(59), "Program end hour", "Program end minute", "Program end second")
+	show(mambanet.Range{Type: mambanet.Float, Size: 2, Max: 60}, "Count down seconds")
+	show(text, "Module label", "Module source label")
+	show(number(255), "Module console")
+	show(level, "Module Meter Left dB", "Module Meter Right dB")
+	show(text, "DSP gain")
+	show(light, "LC on/off")
+	show(frequency, "LC frequency")
+	show(light, "Dyn on/off")
+	show(text, "D-Exp threshold", "AGC threshold", "AGC Ratio")
+	both(light, "EQ on/off")
+	frequency.Default = 1000
+	for i := 1; i <= 6; i++ {
+		both(mambanet.Range{Type: mambanet.Float, Size: 2, Min: -18, Max: 18}, fmt.Sprintf("EQ%d level", i))
+		both(frequency, fmt.Sprintf("EQ%d frequency", i))
+		both(mambanet.Range{Type: mambanet.Float, Size: 2, Min: 0.1, Max: 10, Default: 1}, fmt.Sprintf("EQ%d Q", i))
+		both(mambanet.Range{Type: mambanet.State, Size: 2, Max: 7, Default: 3}, fmt.Sprintf("EQ%d type", i))
+	}
+	show(mambanet.Range{Type: mambanet.Uint, Size: 2, Max: 1023, Default: 512}, "Panorama")
+	show(light, "Show module parameters", "MIC active timer")
+	show(number(100), "Init progress")
+	for i := 1; i <= 32; i++ {
+		show(level, fmt.Sprintf("Small meter %d left dB", i), fmt.Sprintf("Small meter %d right dB", i))
+	}
 	return k
 }

@@ -298,6 +298,7 @@ const (
 	monitorMeter
 	moduleMeter
 	meterText
+	redLight
 )
 
 // function is what an object does. Numbers of modules, buses and knobs start at 0 here.
@@ -403,6 +404,8 @@ func meterFunction(number int) function {
 		return function{kind: monitorMeter}
 	case number == 1032:
 		return function{kind: meterText, unit: 1}
+	case number == 1041:
+		return function{kind: redLight}
 	case number >= 1096 && number < 1160:
 		return function{kind: moduleMeter, unit: (number - 1096) / 2}
 	}

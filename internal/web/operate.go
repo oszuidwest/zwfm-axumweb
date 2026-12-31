@@ -7,10 +7,18 @@ import (
 	"time"
 )
 
-// isCard reports whether an object belongs to the card reader of the monitor
-// panel. Those hold a name and a password and are never forwarded or logged.
-func isCard(kind string, object uint16) bool {
-	return kind == "monitor" && object >= 1086 && object <= 1088
+// isHidden reports whether an object never goes to a browser and cannot be operated.
+// The card reader of the monitor panel holds a name and a password, which are not
+// logged either. On the meter panel these are the settings and the small meters of the
+// modules, which are not on the page.
+func isHidden(kind string, object uint16) bool {
+	switch kind {
+	case "monitor":
+		return object >= 1086 && object <= 1088
+	case "meter":
+		return object >= 1055 && object != 1094 // 1094 is the microphone timer
+	}
+	return false
 }
 
 // isButton reports whether value 1 means pressed. For a fader or encoder it
@@ -169,7 +177,7 @@ func (s *Server) sensor(c *client, m request) {
 	defer s.mu.Unlock()
 	kind := s.source.kinds[m.N]
 	value, ok := m.V.(float64)
-	if !ok || kind == "" || isCard(kind, m.O) { // no numbers here: it may be the card reader
+	if !ok || kind == "" || isHidden(kind, m.O) { // no numbers here: it may be the card reader
 		s.log.Warn("invalid operation ignored", "browser", c.addr)
 		return
 	}

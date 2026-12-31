@@ -86,7 +86,7 @@ func newSource(surface bridge.Surface, labels Labels) *source {
 	for _, p := range panels {
 		src.kinds[p.N] = p.Kind
 		for object, text := range labels[p.N] {
-			if !isCard(p.Kind, object) {
+			if !isHidden(p.Kind, object) {
 				src.hello = append(src.hello, valueMessage{"label", p.N, object, text})
 			}
 		}
