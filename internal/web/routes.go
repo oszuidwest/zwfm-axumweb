@@ -32,7 +32,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Without a login. This says nothing about people or panels.
-	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
+	for _, name := range []string{"/icon.png", "/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
 	mux.HandleFunc("GET /status", s.status)
