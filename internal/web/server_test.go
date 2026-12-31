@@ -101,7 +101,7 @@ func start(t *testing.T, labels Labels, values ...bridge.Update) *env {
 		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, subs: map[int]func(bridge.State, []bridge.Update){}},
 		log:     &bytes.Buffer{},
 	}
-	e.Server = New(e.surface, access.NewDemo("192.0.2.1"), labels, slog.New(slog.NewTextHandler(e.log, nil)))
+	e.Server = New(e.surface, access.NewDemo(), labels, slog.New(slog.NewTextHandler(e.log, nil)))
 	h := httptest.NewServer(e.Server)
 	t.Cleanup(h.Close)
 	t.Cleanup(e.Close)
@@ -118,6 +118,11 @@ type message struct {
 	Operating bool   `json:"operating"`
 	Busy      bool   `json:"busy"`
 	Problem   string `json:"problem"`
+	Name      string `json:"name"`
+	Role      string `json:"role"`
+	Station   string `json:"station"`
+	Color     string `json:"color"`
+	Demo      bool   `json:"demo"`
 }
 
 type browser struct {
@@ -240,8 +245,11 @@ func TestFirstMessages(t *testing.T) {
 		map[string]any{"n": 1.0, "kind": "fader", "title": "Modules 1-4", "configured": true, "top": 10.0},
 		map[string]any{"n": 2.0, "kind": "monitor", "title": "Monitor", "configured": false, "top": 0.0},
 	}
-	if !reflect.DeepEqual(b.seen[0].V, wantPanels) {
-		t.Errorf("panels %v, want %v", b.seen[0].V, wantPanels)
+	if want := (message{T: "me", Name: "Demo", Role: "manage", Station: "Radio Example", Demo: true}); b.seen[0] != want {
+		t.Errorf("first message %+v, want %+v", b.seen[0], want)
+	}
+	if !reflect.DeepEqual(b.seen[1].V, wantPanels) {
+		t.Errorf("panels %v, want %v", b.seen[1].V, wantPanels)
 	}
 	var order []string
 	labelled, sets := map[key]any{}, map[key]any{}
@@ -254,7 +262,7 @@ func TestFirstMessages(t *testing.T) {
 			sets[key{m.N, m.O}] = m.V
 		}
 	}
-	if got, want := slices.Compact(order), []string{"panels", "label", "status", "set"}; !slices.Equal(got, want) {
+	if got, want := slices.Compact(order), []string{"me", "panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 	if want := map[key]any{{1, 1056}: "PFL", {2, 1024}: "CRM"}; !maps.Equal(labelled, want) {
@@ -290,14 +298,14 @@ func TestViewModeSendsNothingToTheConsole(t *testing.T) {
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
 	w := NewWaiting()
-	s := New(w, access.NewDemo("192.0.2.1"), nil, slog.New(slog.DiscardHandler))
+	s := New(w, access.NewDemo(), nil, slog.New(slog.DiscardHandler))
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)
 	b := (&env{url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}).dial(t)
 	b.until("searching", func(m message) bool { return m.T == "status" && !m.Rack && m.Problem == "searching" })
-	if list, ok := b.seen[0].V.([]any); b.seen[0].T != "panels" || !ok || len(list) != 0 {
-		t.Errorf("first message %+v, want an empty list of panels", b.seen[0])
+	if list, ok := b.seen[1].V.([]any); b.seen[1].T != "panels" || !ok || len(list) != 0 {
+		t.Errorf("second message %+v, want an empty list of panels", b.seen[1])
 	}
 	w.Report("not-found")
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })

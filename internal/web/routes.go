@@ -3,11 +3,11 @@
 package web
 
 import (
-	"encoding/json"
 	"errors"
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
@@ -15,23 +15,30 @@ import (
 
 const maxBody = 4096
 
-var errNoManager = errors.New("only for managers")
-
-var loginPage = template.Must(template.ParseFS(static, "static/login.html"))
+// The login and the management page are filled in here, from what the program knows at
+// that moment. The console page is a plain file: all it shows comes over /ws.
+var pages = template.Must(template.ParseFS(embedded, "pages/*.html"))
 
 func (s *Server) routes() *http.ServeMux {
-	page, err := fs.Sub(static, "static")
+	static, err := fs.Sub(embedded, "static")
 	if err != nil {
 		panic(err) // only possible with an invalid path above
 	}
-	files := http.FileServerFS(page)
+	files := http.FileServerFS(static)
 	mux := http.NewServeMux()
 
 	// Without a login. These files say nothing about the console.
-	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/login.js"} {
+	for _, name := range []string{"/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
-	mux.HandleFunc("GET /login", s.serveLogin)
+	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.gate.Check(s.gate.Token(r)); ok {
+			http.Redirect(w, r, "/", http.StatusSeeOther)
+			return
+		}
+		settings := s.gate.Store().Settings()
+		s.show(w, "login.html", map[string]string{"Station": settings.Station, "Color": settings.Color, "Problem": r.URL.Query().Get("problem")})
+	})
 	if !s.gate.Demo() {
 		mux.HandleFunc("GET /login/start", s.gate.Start)
 		mux.HandleFunc("GET /login/callback", func(w http.ResponseWriter, r *http.Request) {
@@ -39,7 +46,7 @@ func (s *Server) routes() *http.ServeMux {
 			if problem := s.gate.Finish(w, r); problem != "" {
 				to = "/login?problem=" + problem
 			}
-			http.Redirect(w, r, to, http.StatusSeeOther)
+			http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // with one of the codes of Finish
 		})
 		mux.HandleFunc("POST /logout", func(w http.ResponseWriter, r *http.Request) {
 			s.gate.Logout(w, r)
@@ -47,119 +54,82 @@ func (s *Server) routes() *http.ServeMux {
 		})
 	}
 
-	// For everybody who is logged in.
-	mux.HandleFunc("GET /", s.allow(access.Watch, files.ServeHTTP))
-	mux.HandleFunc("GET /ws", s.allow(access.Watch, s.serveSocket))
-	mux.HandleFunc("GET /api/me", s.allow(access.Watch, func(w http.ResponseWriter, r *http.Request) {
-		user, _ := s.gate.Check(s.gate.Token(r))
-		settings := s.gate.Store().Settings()
-		reply(w, map[string]any{
-			"name": user.Name, "role": user.Role, "station": settings.Station, "color": settings.Color, "demo": s.gate.Demo(),
-		})
-	}))
-
-	// For managers.
-	mux.HandleFunc("GET /api/manage", s.allow(access.Manage, func(w http.ResponseWriter, _ *http.Request) {
-		reply(w, s.gate.Store().Data())
-	}))
-	mux.HandleFunc("PATCH /api/manage/settings", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
-		var n struct{ Console, Station, Color *string }
-		s.change(w, r, &n, func() error {
-			if s.gate.Demo() { // the demo must never contact a real console
-				n.Console = nil
-			}
-			return s.gate.Store().SetSettings(n.Console, n.Station, n.Color)
-		})
-	}))
-	mux.HandleFunc("PATCH /api/manage/users/{id}", s.allow(access.Manage, func(w http.ResponseWriter, r *http.Request) {
-		var n struct {
-			Role    access.Role `json:"role"`
-			Blocked *bool       `json:"blocked"`
+	// For everybody who is logged in. /ws tells a stranger so itself, in a way the page understands.
+	mux.HandleFunc("GET /ws", s.serveSocket)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		switch _, ok := s.gate.Check(s.gate.Token(r)); {
+		case ok:
+			files.ServeHTTP(w, r)
+		case r.URL.Path == "/":
+			http.Redirect(w, r, "/login", http.StatusSeeOther)
+		default:
+			http.Error(w, "not logged in", http.StatusUnauthorized)
 		}
-		s.change(w, r, &n, func() error { return s.gate.Store().SetUser(r.PathValue("id"), n.Role, n.Blocked) })
+	})
+
+	// For managers. A change holds one value and its address says which, so it cannot
+	// touch what the manager did not mean.
+	mux.HandleFunc("GET /manage", func(w http.ResponseWriter, r *http.Request) {
+		if user, ok := s.gate.Check(s.gate.Token(r)); !ok || user.Role != access.Manage {
+			http.Redirect(w, r, "/", http.StatusSeeOther) // which sends a stranger on to the login
+			return
+		}
+		s.show(w, "manage.html", map[string]any{
+			"Data": s.gate.Store().Data(), "Roles": access.Roles, "Demo": s.gate.Demo(), "Problem": r.URL.Query().Get("problem"),
+		})
+	})
+	mux.HandleFunc("POST /manage/settings/{name}", s.change(func(r *http.Request, by, value string) error {
+		return s.gate.Store().SetSetting(by, r.PathValue("name"), value)
+	}))
+	mux.HandleFunc("POST /manage/people/{id}/role", s.change(func(r *http.Request, by, value string) error {
+		return s.gate.Store().SetRole(by, r.PathValue("id"), access.Role(value))
+	}))
+	mux.HandleFunc("POST /manage/people/{id}/blocked", s.change(func(r *http.Request, by, value string) error {
+		return s.gate.Store().SetBlocked(by, r.PathValue("id"), value == "true")
 	}))
 	return mux
 }
 
-// ServeHTTP checks the address and the origin before anything else.
+// ServeHTTP sets what holds for every answer.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if !s.gate.OwnHost(r.Host) {
-		http.Error(w, "Open this page at "+s.gate.Address(), http.StatusMisdirectedRequest)
-		return
-	}
 	h := w.Header()
 	h.Set("Cache-Control", "no-store") // a new version shows at once, and Back shows nothing after logging out
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "same-origin")
 	// Another site must not show the page in a frame: a click there would operate the console.
 	h.Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' ws://"+r.Host+" wss://"+r.Host+
-		"; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'")
+		"; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 	s.handler.ServeHTTP(w, r)
 }
 
-// allow lets only users with at least this role through. A page sends others to the login.
-func (s *Server) allow(role access.Role, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		user, ok := s.gate.Check(s.gate.Token(r))
-		switch {
-		case !ok && (r.URL.Path == "/" || strings.HasSuffix(r.URL.Path, ".html")):
-			http.Redirect(w, r, "/login", http.StatusSeeOther)
-		case !ok:
-			http.Error(w, "not logged in", http.StatusUnauthorized)
-		case role == access.Manage && user.Role != access.Manage:
-			http.Error(w, errNoManager.Error(), http.StatusForbidden)
-		default:
-			next(w, r)
-		}
-	}
-}
-
-func (s *Server) serveLogin(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.gate.Check(s.gate.Token(r)); ok {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
+func (s *Server) show(w http.ResponseWriter, page string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	settings := s.gate.Store().Settings()
-	if err := loginPage.Execute(w, map[string]string{"Station": settings.Station, "Color": settings.Color, "Problem": r.URL.Query().Get("problem")}); err != nil {
-		s.log.Warn("login page not sent", "error", err)
+	if err := pages.ExecuteTemplate(w, page, data); err != nil {
+		s.log.Warn("page not sent", "page", page, "error", err)
 	}
 }
 
-func reply(w http.ResponseWriter, v any) {
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v) // the browser may be gone
-}
-
-// change reads what a manager changes into v, applies it and tells how it went. The page has
-// a sentence for each status. A manager who just lost the role must not be able to undo
-// that with a request that was under way, so the rights are checked again, one change at a time.
-func (s *Server) change(w http.ResponseWriter, r *http.Request, v any, apply func() error) {
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
-		http.Error(w, "invalid", http.StatusBadRequest)
-		return
-	}
-	s.changing.Lock()
-	err := errNoManager
-	if user, ok := s.gate.Check(s.gate.Token(r)); ok && user.Role == access.Manage {
-		err = apply()
-	}
-	s.changing.Unlock() // before the answer, because sending that can take long
-	switch {
-	case errors.Is(err, errNoManager):
-		http.Error(w, err.Error(), http.StatusForbidden)
-	case err == nil:
-		reply(w, s.gate.Store().Data())
-	case errors.Is(err, access.ErrInvalid):
-		http.Error(w, "invalid", http.StatusBadRequest)
-	case errors.Is(err, access.ErrUnknown):
-		http.Error(w, "unknown user", http.StatusNotFound)
-	case errors.Is(err, access.ErrFixed):
-		http.Error(w, "fixed", http.StatusConflict)
-	default:
-		s.log.Error("change not saved", "error", err)
-		http.Error(w, "not saved", http.StatusInternalServerError)
+// change handles one change of a manager and sends the browser back to the management
+// page, to the place of the change. The store decides whether by may change anything.
+func (s *Server) change(apply func(r *http.Request, by, value string) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		user, _ := s.gate.Check(s.gate.Token(r))
+		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+		err := access.ErrInvalid
+		if r.ParseForm() == nil && r.PostForm.Has("value") {
+			err = apply(r, user.ID, r.PostForm.Get("value"))
+		}
+		to := "/manage?problem=failed"
+		switch {
+		case err == nil:
+			to = (&url.URL{Path: "/manage", Fragment: strings.TrimPrefix(r.URL.Path, "/manage/")}).String()
+		case errors.Is(err, access.ErrForbidden):
+			to = "/" // which sends a stranger on to the login
+		case errors.Is(err, access.ErrInvalid):
+			to = "/manage?problem=invalid"
+		default:
+			s.log.Error("change not saved", "error", err)
+		}
+		http.Redirect(w, r, to, http.StatusSeeOther)
 	}
 }

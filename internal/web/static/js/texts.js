@@ -103,18 +103,17 @@ Axum.TEXTS = {
     color: "Color of the station",
     save: "Save",
     saved: "Saved.",
-    "save.400": "This value is not valid.",
-    "save.409": "The first manager is set in the program and cannot be changed here.",
-    "save.unknown": "This may not have been saved. Try again; the reason is in the log of the program.",
+    "manage.invalid": "This value is not valid. Nothing was changed.",
+    "manage.unknown": "This may not have been saved. Try again; the reason is in the log of the program.",
     users: "People",
     usersHint: "Everybody in your organization who logs in may watch and then appears here.",
-    name: "Name",
-    role: "May",
     "role.watch": "watch",
     "role.operate": "operate",
     "role.manage": "manage",
     lastLogin: "Last login",
     blocked: "Blocked",
+    block: "Block",
+    unblock: "Unblock",
     fixed: "First manager",
     logins: "Login history",
   },
@@ -219,18 +218,17 @@ Axum.TEXTS = {
     color: "Kleur van het station",
     save: "Opslaan",
     saved: "Opgeslagen.",
-    "save.400": "Deze waarde klopt niet.",
-    "save.409": "De eerste beheerder staat vast in het programma. Dat kan hier niet anders.",
-    "save.unknown": "Misschien niet opgeslagen. Probeer het opnieuw; de reden staat in het log van het programma.",
+    "manage.invalid": "Deze waarde klopt niet. Er is niets veranderd.",
+    "manage.unknown": "Misschien niet opgeslagen. Probeer het opnieuw; de reden staat in het log van het programma.",
     users: "Mensen",
     usersHint: "Iedereen van je organisatie die inlogt, mag kijken en komt dan in deze lijst.",
-    name: "Naam",
-    role: "Mag",
     "role.watch": "kijken",
     "role.operate": "bedienen",
     "role.manage": "beheren",
     lastLogin: "Laatst ingelogd",
     blocked: "Geblokkeerd",
+    block: "Blokkeren",
+    unblock: "Deblokkeren",
     fixed: "Eerste beheerder",
     logins: "Wie logde in",
   },
@@ -238,14 +236,14 @@ Axum.TEXTS = {
 
 /* First browser language we have; English otherwise. */
 Axum.language = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2).toLowerCase()).find(l => l in Axum.TEXTS) || "en";
-Axum.t = (key, values = {}) => Axum.TEXTS[Axum.language][key].replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
-
-/* Sentence for a code of the program; kind is "problem", "notice", "login" or "save". */
-Axum.sentence = (kind, code) => Axum.t(`${kind}.${code}` in Axum.TEXTS.en ? `${kind}.${code}` : `${kind}.unknown`);
+/* A key like "notice.busy" is the sentence for a code of the program. A code that the page does not know gets
+   the general sentence of its kind. */
+Axum.t = (key, values = {}) => {
+  const texts = Axum.TEXTS[Axum.language];
+  return (texts[key] ?? texts[key.replace(/\..*/, ".unknown")]).replace(/\{(\w+)\}/g, (_, name) => values[name] ?? "");
+};
 
 document.documentElement.lang = Axum.language;
 document.title = Axum.t("pageTitle");
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = Axum.t(e.dataset.t);
 for (const e of document.querySelectorAll("[data-t-label]")) e.setAttribute("aria-label", Axum.t(e.dataset.tLabel));
-/* The colour of the station, only in the bar and on the login page. */
-Axum.brand = ({ color }) => { document.documentElement.style.setProperty("--brand", color); };

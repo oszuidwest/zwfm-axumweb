@@ -15,7 +15,9 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -34,8 +36,7 @@ const (
 
 // Config says how people log in.
 type Config struct {
-	URL          *url.URL // the address of the page, without a path
-	Tenant       string   // of the organization at Microsoft
+	Tenant       string // of the organization at Microsoft
 	ClientID     string
 	ClientSecret string
 
@@ -68,17 +69,24 @@ func New(cfg Config, store *Store, log *slog.Logger) *Gate {
 	return &Gate{cfg: cfg, store: store, log: log, sessions: map[string]*session{}}
 }
 
-// NewDemo returns a gate without a login, for a simulated console at this address.
-// Everybody is a manager, and the other people are invented.
-func NewDemo(console string) *Gate {
+// demoID is the visitor of the demo.
+const demoID = "demo"
+
+// NewDemo returns a gate without a login. The visitor is the first manager, and the
+// other people are invented.
+func NewDemo() *Gate {
 	now := time.Now()
-	s := &Store{admin: "3"}
-	s.data.Store(&Data{Settings: Settings{Console: console, Station: "Radio Example"}})
-	// Without a file these cannot fail.
-	_ = s.login("1", "Alex Example", "alex@example.org", now.Add(-50*time.Hour))
-	_ = s.login("2", "Sam Example", "sam@example.org", now.Add(-3*time.Hour))
-	_ = s.login("3", "Robin Example", "robin@example.org", now.Add(-20*time.Minute))
-	_ = s.SetUser("2", Operate, nil)
+	d := &Data{Settings: Settings{Station: "Radio Example"}, Users: []User{
+		{ID: demoID, Name: "Demo", Email: "demo@example.org", LastLogin: now},
+		{ID: "robin", Name: "Robin Example", Email: "robin@example.org", Role: Manage, LastLogin: now.Add(-20 * time.Minute)},
+		{ID: "sam", Name: "Sam Example", Email: "sam@example.org", Role: Operate, LastLogin: now.Add(-3 * time.Hour)},
+		{ID: "alex", Name: "Alex Example", Email: "alex@example.org", Role: Watch, LastLogin: now.Add(-50 * time.Hour)},
+	}}
+	for _, u := range d.Users {
+		d.Logins = append(d.Logins, Login{u.LastLogin, u.Name, u.Email})
+	}
+	s := &Store{admin: demoID}
+	s.data.Store(d)
 	return &Gate{demo: true, store: s}
 }
 
@@ -88,36 +96,33 @@ func (g *Gate) Demo() bool { return g.demo }
 // Store returns the users and settings.
 func (g *Gate) Store() *Store { return g.store }
 
-// Address returns the address of the page, or nothing for the demo.
-func (g *Gate) Address() string {
-	if g.demo {
-		return ""
+// local reports whether the browser is on this computer and came without https. Every
+// other browser comes through a proxy with https: Microsoft sends nobody back to
+// another address without it.
+func local(r *http.Request) bool {
+	host, _, err := net.SplitHostPort(r.Host)
+	if err != nil {
+		host = r.Host
 	}
-	return g.cfg.URL.String()
+	ip, err := netip.ParseAddr(strings.Trim(host, "[]"))
+	return host == "localhost" || err == nil && ip.IsLoopback()
 }
-
-// OwnHost reports whether a request is for the address of the page. Another name can
-// belong to a web site that tries to read the console through a browser.
-func (g *Gate) OwnHost(host string) bool {
-	return g.demo || strings.EqualFold(host, g.cfg.URL.Host)
-}
-
-func (g *Gate) secure() bool { return g.cfg.URL.Scheme == "https" }
 
 // cookie returns the full name of a cookie. The prefix stops other sites of the same
 // domain from setting it.
-func (g *Gate) cookie(name string) string {
-	if g.secure() {
-		return "__Host-axumweb-" + name
+func cookie(r *http.Request, name string) string {
+	if local(r) {
+		return "axumweb-" + name
 	}
-	return "axumweb-" + name
+	return "__Host-axumweb-" + name
 }
 
-// setCookie sets a cookie, or removes it when age is negative.
-func (g *Gate) setCookie(w http.ResponseWriter, name, value string, age time.Duration) {
-	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is only off for http://localhost
-		Name: g.cookie(name), Value: value, Path: "/", MaxAge: int(age.Seconds()),
-		HttpOnly: true, Secure: g.secure(), SameSite: http.SameSiteLaxMode, // Strict would lose it on the way back from Microsoft
+// setCookie sets a cookie, or removes it when age is negative. A browser sends it back
+// only to the name under which it got it, so a page under another name has no session.
+func setCookie(w http.ResponseWriter, r *http.Request, name, value string, age time.Duration) {
+	http.SetCookie(w, &http.Cookie{ //nolint:gosec // Secure is only off on this computer itself
+		Name: cookie(r, name), Value: value, Path: "/", MaxAge: int(age.Seconds()),
+		HttpOnly: true, Secure: !local(r), SameSite: http.SameSiteLaxMode, // Strict would lose it on the way back from Microsoft
 	})
 }
 
@@ -126,7 +131,7 @@ func (g *Gate) Token(r *http.Request) string {
 	if g.demo {
 		return ""
 	}
-	c, err := r.Cookie(g.cookie("session"))
+	c, err := r.Cookie(cookie(r, "session"))
 	if err != nil {
 		return ""
 	}
@@ -136,7 +141,7 @@ func (g *Gate) Token(r *http.Request) string {
 // Check returns the user of a session as they are now, and keeps the session alive.
 func (g *Gate) Check(token string) (User, bool) {
 	if g.demo {
-		return User{ID: "demo", Name: "Demo", Email: "demo", Role: Manage}, true
+		return g.store.user(demoID)
 	}
 	now := time.Now()
 	g.mu.Lock()
@@ -159,7 +164,7 @@ func (g *Gate) begin(w http.ResponseWriter, r *http.Request, user string) {
 	delete(g.sessions, g.Token(r)) // of whoever was logged in here before
 	g.sessions[token] = &session{user: user, begun: now, used: now}
 	g.mu.Unlock()
-	g.setCookie(w, "session", token, sessionMax)
+	setCookie(w, r, "session", token, sessionMax)
 }
 
 // Logout ends the session of a request.
@@ -167,10 +172,18 @@ func (g *Gate) Logout(w http.ResponseWriter, r *http.Request) {
 	g.mu.Lock()
 	delete(g.sessions, g.Token(r))
 	g.mu.Unlock()
-	g.setCookie(w, "session", "", -time.Second)
+	setCookie(w, r, "session", "", -time.Second)
 }
 
-func (g *Gate) redirectURI() string { return g.cfg.URL.String() + "/login/callback" }
+// redirectURI returns where Microsoft sends the browser back to: the name under which
+// the browser reached this page. Microsoft only accepts an address that is registered
+// with the application, so that list decides under which names people can log in.
+func redirectURI(r *http.Request) string {
+	if local(r) {
+		return "http://" + r.Host + "/login/callback"
+	}
+	return "https://" + r.Host + "/login/callback"
+}
 
 // attempt is one login under way. It is in a cookie, so only the browser that began can finish.
 type attempt struct{ state, nonce, verifier string }
@@ -178,13 +191,13 @@ type attempt struct{ state, nonce, verifier string }
 // Start sends the browser to Microsoft.
 func (g *Gate) Start(w http.ResponseWriter, r *http.Request) {
 	a := attempt{rand.Text(), rand.Text(), rand.Text() + rand.Text()}
-	g.setCookie(w, "login", a.state+"."+a.nonce+"."+a.verifier, loginTime)
+	setCookie(w, r, "login", a.state+"."+a.nonce+"."+a.verifier, loginTime)
 	challenge := sha256.Sum256([]byte(a.verifier))
 	http.Redirect(w, r, g.endpoint("authorize")+"?"+url.Values{
 		"client_id":             {g.cfg.ClientID},
 		"response_type":         {"code"},
 		"response_mode":         {"query"},
-		"redirect_uri":          {g.redirectURI()},
+		"redirect_uri":          {redirectURI(r)},
 		"scope":                 {"openid profile"},
 		"prompt":                {"select_account"}, // a computer in a studio is shared
 		"state":                 {a.state},
@@ -203,8 +216,8 @@ func same(a, b string) bool { return a != "" && subtle.ConstantTimeCompare([]byt
 // Finish handles the way back from Microsoft. It returns a code for the login page, or
 // nothing when the session has begun.
 func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
-	c, err := r.Cookie(g.cookie("login"))
-	g.setCookie(w, "login", "", -time.Second)
+	c, err := r.Cookie(cookie(r, "login"))
+	setCookie(w, r, "login", "", -time.Second)
 	if err != nil {
 		return "expired"
 	}
@@ -221,7 +234,7 @@ func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
 		g.log.Error("Microsoft refused the login", "error", short(reason), "description", short(q.Get("error_description")))
 		return "failed"
 	}
-	who, err := g.exchange(r.Context(), q.Get("code"), a)
+	who, err := g.exchange(r, q.Get("code"), a)
 	if err != nil {
 		g.log.Error("login failed", "error", err)
 		return "failed"
@@ -255,13 +268,13 @@ type claims struct {
 // exchange trades the code for an ID token and checks what it says. The token comes
 // straight from Microsoft over TLS, which proves its origin in place of the signature
 // (OpenID Connect Core 3.1.3.7, point 6).
-func (g *Gate) exchange(ctx context.Context, code string, a attempt) (*claims, error) {
-	ctx, cancel := context.WithTimeout(ctx, exchangeLimit)
+func (g *Gate) exchange(r *http.Request, code string, a attempt) (*claims, error) {
+	ctx, cancel := context.WithTimeout(r.Context(), exchangeLimit)
 	defer cancel()
 	form := url.Values{
 		"client_id": {g.cfg.ClientID}, "client_secret": {g.cfg.ClientSecret},
 		"grant_type": {"authorization_code"}, "code": {code},
-		"redirect_uri": {g.redirectURI()}, "code_verifier": {a.verifier},
+		"redirect_uri": {redirectURI(r)}, "code_verifier": {a.verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint("token"), strings.NewReader(form.Encode()))
 	if err != nil {

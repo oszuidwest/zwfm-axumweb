@@ -122,25 +122,38 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 .login .error { margin: 0 0 16px; color: #a3261e; }
 .manage { height: auto; min-height: 100%; }
 .manage .bar { position: sticky; top: 0; }
+.manage .bar h1 { margin-right: auto; }
 .manage .bar a { flex: none; color: inherit; }
+.manage .bar p { margin: 0; text-align: right; }
+.manage .bar .error { color: #a3261e; }
+/* The program sends the browser back to the form that was sent, so that one is the target. */
+.manage .saved { display: none; }
+.manage:has(:target) .saved { display: block; }
+.manage :target { scroll-margin-top: 168px; outline: 2px solid var(--green); outline-offset: 6px; border-radius: 4px; }
 .manage main { width: min(760px, 100%); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 .manage h2 { margin: 0 0 16px; font-size: 18px; line-height: 24px; font-weight: 500; }
-.manage .saved { flex: 1; margin: 0; text-align: center; }
-.manage label { display: block; margin: 16px 0 4px; }
-.manage :is(input:not([type="checkbox"]), select) { height: 44px; padding: 0 12px; font-size: 16px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
-.manage form input:not([type="color"]) { width: 100%; }
+.manage .card > form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; margin-top: 16px; }
+.manage :is(label, .hint) { grid-column: 1 / -1; margin: 0; }
+.manage section > .hint { margin-bottom: 12px; }
+.manage input { height: 44px; padding: 0 12px; font-size: 16px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
 .manage input[type="color"] { width: 88px; padding: 4px; }
-.manage form .primary { display: block; margin-top: 24px; }
-.manage .scroll { overflow-x: auto; }
-.manage table { width: 100%; border-collapse: collapse; }
-.manage :is(th, td) { padding: 8px 12px 8px 0; text-align: left; border-top: 1px solid var(--line); }
-.manage th { border-top: 0; font-weight: 400; color: var(--ink-2); }
-.manage td strong { display: block; font-weight: 500; }
-.manage small { display: block; color: var(--ink-2); font-size: 13px; }
-.manage input[type="checkbox"] { width: 20px; height: 20px; }
-.manage ol { margin: 0; padding: 0; list-style: none; max-height: 320px; overflow-y: auto; }
-.manage li { display: flex; gap: 16px; padding: 6px 0; font-variant-numeric: tabular-nums; }
-.manage time { flex: none; width: 176px; color: var(--ink-2); }
+.manage ul, .manage ol { margin: 0; padding: 0; list-style: none; }
+.manage ul li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
+.manage li p { flex: 1 1 240px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.manage strong { font-weight: 500; }
+.manage :is(strong, small) { display: block; }
+.manage small { color: var(--ink-2); font-size: 13px; }
+.manage em { font-style: normal; color: var(--ink-2); }
+.manage em.warn { color: #a3261e; font-weight: 500; }
+.manage li form { display: flex; }
+.manage li button { height: 44px; padding: 0 14px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
+.manage li button + button { margin-left: -1px; }
+.manage li button:not(:first-child) { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.manage li button:not(:last-child) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.manage li button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
+.manage ol { max-height: 320px; overflow-y: auto; }
+.manage ol li { display: flex; gap: 16px; padding: 6px 0; font-variant-numeric: tabular-nums; }
+.manage ol time { flex: none; width: 176px; color: var(--ink-2); }
 
 @media (max-width: 599px) {
   #title { display: none; }

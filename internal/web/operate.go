@@ -4,7 +4,6 @@ package web
 
 import (
 	"context"
-	"errors"
 	"time"
 )
 
@@ -110,19 +109,20 @@ func (s *Server) setOperator(next *client, notice string) {
 	}
 }
 
-// recheck ends operating when the user lost the right to. It returns an error when
-// they may not even watch: logged out, blocked or too long ago.
-func (s *Server) recheck(c *client) error {
+// recheck looks again at what the user may do, and tells the page when that, the name
+// or the station changed. Operating ends without the right to. It returns false when the
+// user may not even watch: logged out, blocked or too long ago.
+func (s *Server) recheck(c *client) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	user, ok := s.gate.Check(c.token)
-	if !ok {
-		return errors.New("no longer logged in") // leave ends operating
-	}
-	if s.operator == c && !user.Role.MayOperate() {
+	if s.operator == c && (!ok || !user.Role.MayOperate()) {
 		s.setOperator(nil, "no-right")
 	}
-	return nil
+	if ok {
+		c.setMe(s.who(user))
+	}
+	return ok
 }
 
 // watch ends operating when the console drops out, so that nobody operates by

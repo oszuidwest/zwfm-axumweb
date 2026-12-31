@@ -49,6 +49,7 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
+        else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
         else if (msg.t === "label") store.setLabel(msg.n, msg.o, msg.v);
       }
@@ -62,15 +63,15 @@
       store.expire();
       closeDialog();
       render();
-      whoAmI();                                // the session may have ended
     },
+    onLogin() { location.replace("/login"); },   // not or no longer logged in
   };
 
   function onStatus(msg) {
     const was = operating(), hadRack = state.rack;
     if (msg.rack && !hadRack) state.lostAt = null;
     if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); }
-    Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? Axum.sentence("problem", msg.problem) : "" });
+    Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? t("problem." + msg.problem) : "" });
     /* Why it ended comes as a notice, before or after this status. */
     if (was && !operating()) endOperating(t(msg.rack ? "endedOther" : "endedConsole"));
     if (state.waiting && state.granted) { state.waiting = false; state.lastSensor = Date.now(); notice(""); closeDialog(); }
@@ -82,8 +83,7 @@
   /* Why operating was refused or has ended. */
   const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
-    if (code === "no-right") whoAmI();
-    const text = Axum.sentence("notice", code);
+    const text = t("notice." + code);
     if (state.waiting) {
       if (code === "busy") state.busy = true;          // the dialog now offers to take over
       answer(text);
@@ -92,10 +92,20 @@
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
 
-  /* The first message, and it can arrive later with other panels, even of another console. Numbers may then
+  /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
+  function onMe(me) {
+    state.role = me.role;
+    $("me").hidden = false;
+    $("me").querySelector("summary").textContent = me.name;
+    $("to-manage").hidden = me.role !== "manage";
+    $("logout").hidden = me.demo;
+    $("title").textContent = me.station || "Axum";
+    document.documentElement.style.setProperty("--brand", me.color);   // only next to the name of the station
+  }
+
+  /* It can arrive later with other panels, even of another console. Numbers may then
      mean something else, so all values expire. */
   function onPanels(list) {
-    whoAmI();
     closeDialog();
     controls.releaseAll();
     if (!store.fresh) store.expire();
@@ -274,24 +284,6 @@
     Axum.meters.run(live() && panels.some(p => p.kind === "meter" && order.includes(p.n)));
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
-
-  /* ---------- Who is looking ---------- */
-  async function whoAmI() {
-    if (query.has("demo")) return;             // simulator, without the program
-    const answer = await fetch("/api/me", { signal: AbortSignal.timeout(5000) }).catch(() => null);
-    if (answer?.status === 401) return location.replace("/login");
-    clearTimeout(whoAmI.timer);
-    const me = answer?.ok && await answer.json().catch(() => null);
-    if (!me) { whoAmI.timer = setTimeout(whoAmI, 4000); return; }
-    state.role = me.role;
-    $("me").hidden = false;
-    $("me").querySelector("summary").textContent = me.name;
-    $("to-manage").hidden = me.role !== "manage";
-    $("logout").hidden = me.demo;
-    Axum.brand(me);
-    $("title").textContent = me.station || "Axum";
-    render();
-  }
 
   /* ---------- Start ---------- */
   new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row

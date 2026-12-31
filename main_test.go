@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -35,8 +36,9 @@ type browser struct {
 	seen []message // everything received so far
 }
 
-// begin starts the program and connects a browser. stop ends the program and waits for that.
-func begin(t *testing.T, cfg config, gate *access.Gate, db *database, log io.Writer) (b *browser, stop func()) {
+// begin starts the program for the console at the address that console returns, and
+// connects a browser. stop ends the program and waits for that.
+func begin(t *testing.T, cfg config, console func() string, db *database, log io.Writer) (b *browser, stop func()) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -45,7 +47,7 @@ func begin(t *testing.T, cfg config, gate *access.Gate, db *database, log io.Wri
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
-		done <- serve(ctx, cfg, gate, db.read, listener, slog.New(slog.NewTextHandler(log, nil)))
+		done <- serve(ctx, cfg, access.NewDemo(), console, db.read, listener, slog.New(slog.NewTextHandler(log, nil)))
 	}()
 	conn, _, err := websocket.Dial(t.Context(), "ws://"+listener.Addr().String()+"/ws", nil)
 	if err != nil {
@@ -116,7 +118,7 @@ func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	}
 	defer console.Close()
 	db := &database{err: errors.New("console is off")}
-	b, stop := begin(t, config{refreshEvery: 50 * time.Millisecond}, access.NewDemo(console.Addr()), db, io.Discard)
+	b, stop := begin(t, config{refreshEvery: 50 * time.Millisecond}, console.Addr, db, io.Discard)
 	b.wait("not-found", func(m message) bool { return m["problem"] == "not-found" })
 	fader := faderPanel(101, "Modules 1-4")
 	fader.Top = 10
@@ -249,7 +251,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	defer console.Close()
 	var log bytes.Buffer // read only after stop
 	db := &database{}
-	b, stop := begin(t, config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}, access.NewDemo(console.Addr()), db, &log)
+	b, stop := begin(t, config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}, console.Addr, db, &log)
 	want := []string{""} // no panels at first
 	check := func(step string) {
 		t.Helper()
@@ -331,13 +333,12 @@ func TestAddressChanges(t *testing.T) {
 	}
 	db := &database{}
 	db.set(nil, faderPanel(101, "A"))
-	gate := access.NewDemo("")
-	b, stop := begin(t, config{localPort: ownPort(3), refreshEvery: time.Minute}, gate, db, io.Discard)
+	var address atomic.Pointer[string]
+	address.Store(new(""))
+	b, stop := begin(t, config{localPort: ownPort(3), refreshEvery: time.Minute}, func() string { return *address.Load() }, db, io.Discard)
 	b.wait("no address yet", func(m message) bool { return m["problem"] == "no-address-set" })
 	for i, console := range consoles {
-		if err := gate.Store().SetSettings(new(console.Addr()), nil, nil); err != nil {
-			t.Fatal(err)
-		}
+		address.Store(new(console.Addr()))
 		if i > 0 {
 			b.wait("the reason", func(m message) bool { return m["t"] == "notice" && m["v"] == "changed" })
 			talkback(t, consoles[i-1], false)
@@ -354,22 +355,10 @@ func TestAddressChanges(t *testing.T) {
 func TestLoadConfig(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, change, value, want string }{
-		{"complete", "", "", "https://axum.example.org"},
-		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", "http://localhost:8094"},
-		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", "https://axum.example.org"},
-		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443", "https://axum.example.org"},
-		{"the same without encryption", "AXUMWEB_URL", "http://localhost:80", "http://localhost"},
-		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
+		{"complete", "", "", ""},
+		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", ""},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
-		{"not encrypted", "AXUMWEB_URL", "http://axum.example.org", "https"},
-		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", "https://axum.example.org"},
-		{"IP address", "AXUMWEB_URL", "http://192.0.2.10:8094", "https"},
-		{"with a path", "AXUMWEB_URL", "https://example.org/axum", "https"},
-		{"with a question mark", "AXUMWEB_URL", "https://axum.example.org?", "https"},
-		{"with a name", "AXUMWEB_URL", "https://sam@axum.example.org", "https"},
-		{"no scheme", "AXUMWEB_URL", "axum.example.org", "https"},
-		{"letters that a browser rewrites", "AXUMWEB_URL", "https://büro.example.org", "xn--"},
-		{"a port that a browser rewrites", "AXUMWEB_URL", "https://axum.example.org:08094", "https"},
+		{"no secret", "AXUMWEB_CLIENT_SECRET", "", "set AXUMWEB_CLIENT_SECRET"},
 		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
 		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
@@ -377,13 +366,12 @@ func TestLoadConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env := map[string]string{
-				"AXUMWEB_URL": "https://axum.example.org", "AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id",
-				"AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": entra.Tenant,
+				"AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id", "AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": entra.Tenant,
 			}
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
-			if strings.Contains(tt.want, "://") { // the address of the page
-				if err != nil || cfg.listen != defaultListen || cfg.login.URL.String() != tt.want || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
+			if tt.want == "" {
+				if err != nil || cfg.listen != defaultListen || cfg.data != defaultData || cfg.login.Tenant != strings.ToLower(cfg.login.Tenant) {
 					t.Errorf("got %+v, %v", cfg, err)
 				}
 			} else if err == nil || !strings.Contains(err.Error(), tt.want) {

@@ -7,6 +7,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -19,8 +20,15 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 )
 
-//go:embed static
-var static embed.FS
+// static holds the files that are served as they are, pages the ones that the program
+// fills in.
+//
+//go:embed static pages
+var embedded embed.FS
+
+// statusLogin closes the connection of somebody who is not or no longer logged in. The
+// page then goes to the login.
+const statusLogin websocket.StatusCode = 4401
 
 // Labels holds the button texts by panel number and object.
 type Labels map[int]map[uint16]string
@@ -32,6 +40,14 @@ type key struct {
 
 // Messages to the browser. A frame is always a list of these.
 type (
+	meMessage struct {
+		T       string      `json:"t"`
+		Name    string      `json:"name"`
+		Role    access.Role `json:"role"`
+		Station string      `json:"station"`
+		Color   string      `json:"color"`
+		Demo    bool        `json:"demo"` // without a login, so nobody can log out
+	}
 	panelsMessage struct {
 		T string         `json:"t"`
 		V []bridge.Panel `json:"v"`
@@ -100,7 +116,6 @@ type Server struct {
 	ctx      context.Context // ends when the server closes
 	cancel   context.CancelFunc
 	handlers sync.WaitGroup
-	changing sync.Mutex // held while a change of a manager is applied
 
 	// Time limits. Only tests change them.
 	flushEvery time.Duration
@@ -172,13 +187,21 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	conn.SetReadLimit(4096)
 
+	token := s.gate.Token(r)
+	user, ok := s.gate.Check(token)
+	if !ok {
+		_ = conn.Close(statusLogin, "log in")
+		return
+	}
 	c := &client{
 		conn:    conn,
-		token:   s.gate.Token(r),
+		token:   token,
 		addr:    r.RemoteAddr,
 		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}, 1),
 		pressed: map[key]time.Time{},
+		me:      s.who(user),
+		meDue:   true,
 		sets:    map[key]any{},
 	}
 	if !s.join(c) {
@@ -256,6 +279,12 @@ func (s *Server) send(ctx context.Context, c *client, messages []any) error {
 	return c.conn.Write(ctx, websocket.MessageText, data)
 }
 
+// who returns what the page shows about its user.
+func (s *Server) who(user access.User) meMessage {
+	settings := s.gate.Store().Settings()
+	return meMessage{"me", user.Name, user.Role, settings.Station, settings.Color, s.gate.Demo()}
+}
+
 // ping returns when the browser no longer answers or its user may not watch any more.
 func (s *Server) ping(ctx context.Context, c *client) error {
 	tick := time.NewTicker(s.pingEvery)
@@ -266,8 +295,9 @@ func (s *Server) ping(ctx context.Context, c *client) error {
 			return ctx.Err()
 		case <-tick.C:
 		}
-		if err := s.recheck(c); err != nil {
-			return err
+		if !s.recheck(c) {
+			_ = c.conn.Close(statusLogin, "log in")
+			return errors.New("no longer logged in")
 		}
 		pong, cancel := context.WithTimeout(ctx, s.pongWait)
 		err := c.conn.Ping(pong)

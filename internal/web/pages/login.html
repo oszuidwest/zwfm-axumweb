@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{{if .Color}} style="--brand: {{.Color}}"{{end}}>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -10,13 +10,13 @@
 <link rel="stylesheet" href="/css/app.css">
 <script defer src="/js/objects.js"></script>
 <script defer src="/js/texts.js"></script>
-<script defer src="/js/login.js"></script>
+<script defer src="/js/page.js"></script>
 </head>
-<body class="login" data-color="{{.Color}}" data-problem="{{.Problem}}">
+<body class="login">
 <main class="card">
   <p class="station" translate="no">{{.Station}}</p>
   <h1 data-t="pageTitle"></h1>
-  <p class="error" id="problem" role="alert" hidden></p>
+  {{if .Problem}}<p class="error" role="alert" data-t="login.{{.Problem}}"></p>{{end}}
   <a class="primary" href="/login/start" data-t="loginButton"></a>
 </main>
 <noscript>This page needs JavaScript.</noscript>

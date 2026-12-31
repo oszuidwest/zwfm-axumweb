@@ -1,12 +1,14 @@
-/* Checks the page in a real browser, on simulated data and on a mock of the program.
-   Needs Playwright with its Chromium, which stays outside this project:
+/* Checks the pages in a real browser: the console page on simulated data and on a mock of the
+   program, the management page on the program itself with its demo. Needs Go, and Playwright
+   with its Chromium, which stays outside this project:
 
      NODE_PATH=/path/to/node_modules node internal/web/pagetest/run.cjs
 
    SHOTS=/some/folder also saves screenshots there. The script serves the static folder
    itself on a free port of 127.0.0.1. The parts are independent and run side by side. */
 "use strict";
-const fs = require("fs"), http = require("http"), path = require("path");
+const fs = require("fs"), http = require("http"), os = require("os"), path = require("path");
+const { execFileSync, spawn } = require("child_process");
 const { chromium } = require("playwright");
 
 const ROOT = path.join(__dirname, "../static");
@@ -29,9 +31,22 @@ function withoutRepeats(sensors) {
   });
 }
 
-let browser, address;
+let browser, address, program;
 
-async function open(query = "?demo", { mock, clock, ...options } = {}) {
+/* Builds the program and starts its demo on a free port. */
+async function startProgram() {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "axumweb-")), file = path.join(folder, "axumweb.exe");
+  execFileSync("go", ["build", "-o", file, "."], { cwd: path.join(__dirname, "../../.."), stdio: "inherit" });
+  const child = spawn(file, ["-demo"], { env: { ...process.env, AXUMWEB_LISTEN: "127.0.0.1:0" }, stdio: ["ignore", "ignore", "pipe"] });
+  let log = "";
+  const address = await new Promise((done, fail) => {
+    child.stderr.on("data", text => { log += text; const found = /listen=(\S+)/.exec(log); if (found) done(`http://${found[1]}/`); });
+    child.on("exit", () => fail(new Error("the program stopped: " + log)));
+  });
+  return { address, stop() { child.kill(); fs.rmSync(folder, { recursive: true, force: true }); } };
+}
+
+async function open(query = "?demo", { mock, clock, base = address, ...options } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", ...options });
   const p = await ctx.newPage();
   p.errors = []; p.hosts = new Set();
@@ -39,7 +54,7 @@ async function open(query = "?demo", { mock, clock, ...options } = {}) {
   p.on("request", r => p.hosts.add(new URL(r.url()).host));
   if (mock) await mock.attach(p);
   if (clock) await p.clock.install();
-  await p.goto(address + query);
+  await p.goto(base + query);
   await p.waitForTimeout(800);
   p.sensors = () => p.evaluate(() => Axum.sim.log.filter(m => m.t === "sensor").map(m => [m.n, m.o, m.v]));
   p.sent = async () => withoutRepeats(await p.sensors());
@@ -415,110 +430,94 @@ const parts = {
     }
   },
 
-  async "Rights on the page"(check) {
-    let me = { name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false }, failure = 0;
-    const mock = new Mock([{ t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
+  async "Who is looking"(check) {
+    const me = (over = {}) => ({ t: "me", name: "Robin van den Example", role: "watch", station: "Radio Example", color: "#1f56c8", demo: false, ...over });
+    const mock = new Mock([me(), { t: "panels", v: [1, 2, 3, 4].map(n => ({ ...FADERS, n })) }, status(), set(1104, 512)]);
     const attach = async p => {
       await mock.attach(p);
-      await p.route("**/api/me", async route => {
-        await new Promise(done => setTimeout(done, 200));       // after the panels
-        return failure ? route.fulfill({ status: failure }) : route.fulfill({ json: me });
-      });
       await p.route("**/login", route => route.fulfill({ contentType: "text/html", body: "login page" }));
     };
     const p = await open("", { mock: { attach }, viewport: { width: 900, height: 960 } });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(200); };
+    const fits = height => p.evaluate(height => document.documentElement.scrollHeight <= height, height);
     check("may only watch: no switch, no way to the management page", await p.isHidden("#mode") && await p.isHidden("#to-manage") && await p.innerText("#title") === "Radio Example");
     await p.press('button[aria-label="PFL, strip 1"], .sw'); await p.mouse.up();
     check("a button explains who can help, and sends nothing", /Ask a manager/.test(await p.innerText("#notice")) && !mock.sent().length, await p.innerText("#notice"));
-    me = { ...me, role: "manage" };
-    await p.reload(); await p.waitForTimeout(500);
-    check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
+    await send(me({ role: "operate" }));
+    check("a new role shows without loading the page again", await p.isVisible("#mode") && await p.isHidden("#to-manage"));
+    await send(me({ role: "manage" }));
+    check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage");
     check("the panel buttons fit beside a long name", await p.evaluate(() => { const nav = document.getElementById("toggles"); return nav.scrollWidth <= nav.clientWidth; }));
     await p.click("#mode");
-    me = { ...me, station: "Radio Two", color: "#008800" };
-    mock.send({ t: "panels", v: [FADERS] }, status()); await p.waitForTimeout(400);
+    await send({ t: "panels", v: [FADERS] }, status(), me({ role: "manage", station: "Radio Two", color: "#008800" }));
     check("another console: the question closes and the name and colour follow", await p.isHidden("#ask") && await p.innerText("#title") === "Radio Two" && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "#008800");
+    await send(me({ role: "manage", color: "", demo: true }));
+    await p.click("#me summary");
+    check("the demo has no login: nothing to log out of, and no colour", await p.isHidden("#logout") && await p.isVisible("#to-manage") && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "");
+
+    mock.first[0] = me({ name: "Robin", role: "manage" });
     await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
-    check("the panels fit under the bar with the name", await p.evaluate(() => document.documentElement.scrollHeight) <= 844);
+    check("the panels fit under the bar with the name", await fits(844));
+    await send(me({ role: "manage" }));
+    check("a longer name later: the panels fit again", await fits(844) && await p.innerText("#me summary") === "Robin van den Example");
     await p.click("#me summary");
     const menu = await p.locator(".me-menu").boundingBox();
     check("the menu fits on a phone", menu.x >= 0 && menu.x + menu.width <= 390, menu);
     await p.shot("me-390");
-    me = { ...me, name: "Robin Jansen", station: "Radio Zuidwest" };
+    mock.first[0] = me({ name: "Robin Jansen", role: "manage", station: "Radio Zuidwest" });
     await p.setViewportSize({ width: 600, height: 960 }); await p.reload(); await p.waitForTimeout(500);
-    await p.click("#me summary"); mock.send(status({ busy: true })); await p.waitForTimeout(200);
-    check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await p.evaluate(() => document.documentElement.scrollHeight) <= 960);
+    await p.click("#me summary"); await send(status({ busy: true }));
+    check("another browser operates, so the bar is higher: menu and panels fit", (await p.locator(".me-menu").boundingBox()).x >= 0 && await fits(960));
     await p.shot("me-600");
-    for (failure of [503, 200]) {              // 200 without a body: cut off on the way
-      await p.reload(); await p.waitForTimeout(500);
-      const hidden = await p.isHidden("#me");
-      failure = 0;
-      check("who is logged in is asked again after a failure", hidden && await p.locator("#me").waitFor({ timeout: 6000 }).then(() => true, () => false));
-    }
-    failure = 401;
-    await mock.sockets.at(-1).close(); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
-    check("session ended: to the login page", p.url().endsWith("/login"), p.url());
+    await mock.sockets.at(-1).close({ code: 4401 }); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
+    check("not logged in any more: to the login page", p.url().endsWith("/login"), p.url());
     check("no errors", !p.errors.length, p.errors);
   },
 
   async "Management page"(check) {
-    const data = {
-      settings: { console: "192.0.2.1", station: "Radio Example", color: "" },
-      users: [
-        { id: "a", name: "Boss <b>", email: "boss@example.org", role: "manage", blocked: false, fixed: true, last_login: "2026-01-02T10:00:00Z" },
-        { id: "b/c", name: "Sam", email: "sam@example.org", role: "watch", blocked: false, fixed: false, last_login: "2026-01-02T09:00:00Z" },
-      ],
-      logins: [{ time: "2026-01-02T10:00:00Z", name: "Boss <b>", email: "boss@example.org" }],
-    };
-    const sent = [];
-    let refuse = 0, wait = 0;
-    const attach = p => p.route("**/api/manage**", async route => {
-      const r = route.request();
-      if (r.method() === "PATCH") {
-        sent.push([new URL(r.url()).pathname, r.postDataJSON()]);
-        if (refuse) return route.fulfill({ status: refuse });
-        if (r.url().endsWith("/settings")) Object.assign(data.settings, Object.fromEntries(Object.entries(r.postDataJSON()).map(([k, v]) => [k, v.trim()]))); else Object.assign(data.users[1], r.postDataJSON());
-      }
-      const body = JSON.stringify(data);
-      await new Promise(done => setTimeout(done, wait));
-      return route.fulfill({ contentType: "application/json", body });
-    });
-    const p = await open("manage.html", { mock: { attach } });
-    const role = p.locator("#users select").nth(1);
-    check("shows settings, people and logins, names as plain text", await p.inputValue("#console") === "192.0.2.1" && await p.locator("#users tr").count() === 2 && /Boss <b>/.test(await p.innerText("#logins")));
-    check("the first manager is fixed", await p.locator("#users select").first().isDisabled() && await p.locator("#users input").first().isDisabled());
-    await p.fill("#station", "Radio Two");
-    await role.selectOption("operate"); await p.waitForTimeout(100);
-    check("another role is saved at once", same(sent.pop(), ["/api/manage/users/b%2Fc", { role: "operate" }]) && await p.innerText("#message") === "Saved.", await p.innerText("#message"));
-    await p.click("#settings button"); await p.waitForTimeout(100);
-    check("another role keeps what was typed, and only that is sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Two" }]), sent);
-    await p.locator("#users input").nth(1).check(); await p.waitForTimeout(100);
-    check("blocking leaves the role alone", same(sent.pop(), ["/api/manage/users/b%2Fc", { blocked: true }]), sent);
-    await p.fill("#console", "192.0.2.99"); await p.fill("#console", "192.0.2.1");
-    data.settings.console = "192.0.2.2";       // by another manager
-    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); await p.waitForTimeout(100);
-    await p.fill("#station", "Radio Three"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("a field put back as it was is not sent", same(sent.pop(), ["/api/manage/settings", { station: "Radio Three" }]) && await p.inputValue("#console") === "192.0.2.2", sent);
-    await role.focus(); await role.selectOption("manage"); await p.waitForTimeout(100);
-    check("the focus stays on the role", await role.evaluate(e => e === document.activeElement && e.value === "manage"));
-    wait = 300;
-    await p.fill("#station", " Radio Four "); await p.click("#settings button"); await p.fill("#console", "192.0.2.3"); await role.selectOption("watch"); await p.waitForTimeout(400);
-    check("typed during a save: stays", await p.inputValue("#station") === "Radio Four" && await p.inputValue("#console") === "192.0.2.3", [await p.inputValue("#station"), await p.inputValue("#console")]);
-    check("another role during a save: stays", await role.inputValue() === "watch");
-    wait = 0;
-    refuse = 400;
-    await p.fill("#console", "not good"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("refused: says so and keeps what was typed", /not valid/.test(await p.innerText("#message")) && await p.inputValue("#console") === "not good", [await p.innerText("#message"), await p.inputValue("#console")]);
-    refuse = 200;                              // the answer is cut off on the way
-    await p.fill("#console", "192.0.2.5"); await p.click("#settings button"); await p.waitForTimeout(100);
-    check("no whole answer: says to try again and keeps what was typed", /Try again/.test(await p.innerText("#message")) && await p.inputValue("#console") === "192.0.2.5", [await p.innerText("#message"), await p.inputValue("#console")]);
-    check("no errors", !p.errors.length, p.errors);
-    await p.setViewportSize({ width: 390, height: 844 });
+    const p = await open("manage", { base: program.address, locale: "nl-NL" });
+    const posts = [];
+    p.on("request", r => { if (r.method() === "POST") posts.push([new URL(r.url()).pathname, r.postData()]); });
+    const role = who => `form[id="people/${who}/role"]`, first = p.locator(".manage ul li").first();
+    const press = async selector => { const loaded = p.waitForEvent("load"); await (selector ? p.click(selector) : p.keyboard.press("Enter")); await loaded; };
+    check("in Dutch: the people, what they may and when they logged in", await p.innerText("h1") === "Beheer" && await p.locator(".manage ul li").count() === 4
+      && await p.innerText(role("sam") + ' [aria-pressed="true"]') === "bedienen" && /^\d+ \S+ \d{4}/.test(await p.innerText("ol time >> nth=0")), await p.innerText("ol time >> nth=0"));
+    check("the first manager has no buttons", await first.locator("button").count() === 0 && /Eerste beheerder/.test(await first.innerText()));
+    check("the demo has its console from the program: no address to fill in", await p.locator("#console").count() === 0 && await p.locator("#station").count() === 1);
+    await p.shot("manage-1440-nl");
+
+    await p.fill("#station", "Typed");
+    await press(role("alex") + ' button[value="operate"]');
+    check("a role is one value, sent to its own address", same(posts, [["/manage/people/alex/role", "value=operate"]]), posts);
+    const at = await p.locator(":target").boundingBox(), bar = await p.locator(".bar").boundingBox();
+    check("the page comes back with the new role, says so and shows where", await p.innerText(role("alex") + ' [aria-pressed="true"]') === "bedienen" && await p.innerText(".saved") === "Opgeslagen."
+      && await p.locator(":target").getAttribute("id") === "people/alex/role" && at.y >= bar.height && at.y + at.height <= 900, at);
+    check("what was typed elsewhere did not ride along", await p.inputValue("#station") === "Radio Example");
+    await p.keyboard.press("Tab");
+    check("the keyboard goes on at the form that was sent", await p.evaluate(() => document.activeElement.closest("form")?.id) === "people/alex/role");
+
+    await p.fill("#station", "Radio Twee"); await press();
+    check("a setting is one value too", same(posts.at(-1), ["/manage/settings/station", "value=Radio+Twee"]) && await p.inputValue("#station") === "Radio Twee", posts.at(-1));
+    await press('form[id="people/sam/blocked"] button');
+    const sam = p.locator(".manage ul li", { hasText: "Sam Example" });
+    check("blocking says so, offers to lift it and leaves the role alone", same(posts.at(-1), ["/manage/people/sam/blocked", "value=true"]) && /Geblokkeerd/.test(await sam.innerText())
+      && await p.innerText('form[id="people/sam/blocked"]') === "Deblokkeren" && await p.innerText(role("sam") + ' [aria-pressed="true"]') === "bedienen", await sam.innerText());
+    await p.evaluate(() => document.getElementById("station").removeAttribute("maxlength"));
+    await p.fill("#station", "x".repeat(41)); await press();
+    check("the program refuses what a browser let through: says so, nothing changed", /klopt niet/.test(await p.innerText(".bar .error")) && await p.isHidden(".saved") && await p.inputValue("#station") === "Radio Twee", await p.innerText(".bar"));
+
+    /* The login page only shows up in a browser where nobody is logged in any more. */
+    const other = await p.context().newPage();
+    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/objects.js"></script><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
+    await p.fill("#station", "Left behind");
+    const again = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
+    await other.goto(program.address + "login");
+    check("the login page in another tab: this page loads again", await again && await p.inputValue("#station") === "Radio Twee");
+
+    await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
-    await p.route("**/api/manage", route => route.fulfill({ status: 403 }));
-    await p.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-    await p.waitForURL(address, { timeout: 3000 }).catch(() => {});
-    check("somebody else logged in in another tab: away from here", p.url() === address, p.url());
+    await p.shot("manage-390-nl");
+    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Languages and names"(check) {
@@ -576,6 +575,7 @@ const last = {
   await new Promise(done => server.listen(0, "127.0.0.1", done));
   address = `http://127.0.0.1:${server.address().port}/`;
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
+  program = await startProgram();
   browser = await chromium.launch();
 
   let passed = 0, failed = 0;
@@ -591,6 +591,7 @@ const last = {
 
   await browser.close();
   server.close();
+  program.stop();
   console.log(`${passed} passed, ${failed} failed, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   process.exitCode = failed ? 1 : 0;
 })();

@@ -12,7 +12,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
 	"reflect"
@@ -50,12 +49,7 @@ type config struct {
 	refreshEvery time.Duration // between two looks at the panels of a connected console
 }
 
-var (
-	idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
-
-	// The address of the page, as a browser sends it. Microsoft only allows http for localhost.
-	addressPattern = regexp.MustCompile(`(?i)^(https://[a-z0-9.-]+|http://localhost)(:[1-9][0-9]{0,4})?/?$`)
-)
+var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 // loadConfig reads the environment. What a manager can change is on the page instead.
 func loadConfig(env func(string) string) (config, error) {
@@ -71,7 +65,6 @@ func loadConfig(env func(string) string) (config, error) {
 		}
 		return value
 	}
-	address := need("AXUMWEB_URL")
 	id := func(name string) string { return strings.ToLower(need(name)) } // as Microsoft writes them
 	cfg.login = access.Config{Tenant: id("AXUMWEB_TENANT_ID"), ClientID: id("AXUMWEB_CLIENT_ID"), ClientSecret: need("AXUMWEB_CLIENT_SECRET")}
 	cfg.admin = id("AXUMWEB_ADMIN")
@@ -82,12 +75,6 @@ func loadConfig(env func(string) string) (config, error) {
 	if !idPattern.MatchString(cfg.login.Tenant) || !idPattern.MatchString(cfg.admin) {
 		return cfg, errors.New("AXUMWEB_TENANT_ID and AXUMWEB_ADMIN must be IDs like 00000000-0000-0000-0000-000000000000")
 	}
-	u, err := url.Parse(strings.TrimSuffix(address, "/"))
-	if err != nil || !addressPattern.MatchString(address) {
-		return cfg, fmt.Errorf("AXUMWEB_URL %q must be like https://axum.example.org, or http://localhost; write a name with letters like ü in its xn-- form", address)
-	}
-	port := map[string]string{"http": ":80", "https": ":443"}[u.Scheme] // a browser leaves it out
-	cfg.login.URL = &url.URL{Scheme: u.Scheme, Host: strings.TrimSuffix(u.Host, port)}
 	return cfg, nil
 }
 
@@ -205,15 +192,15 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 	}
 }
 
-// followAddress does the same for the address that a manager sets on the page, also
-// when it changes.
-func followAddress(ctx context.Context, cfg config, read readPanels, waiting *web.Waiting, server *web.Server, store *access.Store, log *slog.Logger) (stop func()) {
+// followAddress does the same for the address that console returns, also when it changes:
+// a manager sets it on the page.
+func followAddress(ctx context.Context, cfg config, console func() string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
 	for {
-		address := store.Settings().Console
+		address := console()
 		same, moved := context.WithCancel(ctx)
 		go func() {
 			defer moved()
-			for same.Err() == nil && store.Settings().Console == address {
+			for same.Err() == nil && console() == address {
 				select {
 				case <-same.Done():
 				case <-time.After(addressEvery):
@@ -231,7 +218,7 @@ func followAddress(ctx context.Context, cfg config, read readPanels, waiting *we
 		if ctx.Err() != nil {
 			return stop
 		}
-		log.Info("another address for the console", "console", store.Settings().Console)
+		log.Info("another address for the console", "console", console())
 		server.Use(waiting, nil) // releases pressed buttons, so before disconnecting
 		if stop != nil {
 			stop()
@@ -239,8 +226,9 @@ func followAddress(ctx context.Context, cfg config, read readPanels, waiting *we
 	}
 }
 
-// serve runs until ctx ends. The page is up at once, also without a console.
-func serve(ctx context.Context, cfg config, gate *access.Gate, read readPanels, listener net.Listener, log *slog.Logger) error {
+// serve runs until ctx ends. The page is up at once, also without a console. console
+// returns the address of the console as it is now.
+func serve(ctx context.Context, cfg config, gate *access.Gate, console func() string, read readPanels, listener net.Listener, log *slog.Logger) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
@@ -252,9 +240,9 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, read readPanels, 
 		serveErr <- httpServer.Serve(listener)
 		cancel()
 	}()
-	log.Info("page ready", "listen", listener.Addr().String(), "address", gate.Address())
+	log.Info("page ready", "listen", listener.Addr().String())
 
-	stop := followAddress(ctx, cfg, read, waiting, server, gate.Store(), log)
+	stop := followAddress(ctx, cfg, console, read, waiting, server, log)
 	log.Info("stopping")
 	_ = httpServer.Close()
 	server.Close() // releases pressed buttons, so before disconnecting
@@ -278,15 +266,17 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, read readPanels, 
 
 func run(ctx context.Context, demo bool, log *slog.Logger) error {
 	var gate *access.Gate
+	var console func() string
 	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), refreshEvery: refreshEvery}
 	read := readPanels(discover.Read)
 	if demo {
-		console, demoPanels, err := startDemo()
+		fake, demoPanels, err := startDemo()
 		if err != nil {
 			return err
 		}
-		defer console.Close()
-		gate, read = access.NewDemo(console.Addr()), demoPanels
+		defer fake.Close()
+		// The demo never looks at the setting, so it cannot contact a real console.
+		gate, console, read = access.NewDemo(), fake.Addr, demoPanels
 	} else {
 		var err error
 		if cfg, err = loadConfig(os.Getenv); err != nil {
@@ -296,14 +286,14 @@ func run(ctx context.Context, demo bool, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		gate = access.New(cfg.login, store, log)
+		gate, console = access.New(cfg.login, store, log), func() string { return store.Settings().Console }
 	}
 	// Before contacting the console: a second copy of this program must stop here.
 	listener, err := net.Listen("tcp", cfg.listen)
 	if err != nil {
 		return err
 	}
-	return serve(ctx, cfg, gate, read, listener, log)
+	return serve(ctx, cfg, gate, console, read, listener, log)
 }
 
 func main() {

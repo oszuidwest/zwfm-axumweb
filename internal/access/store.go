@@ -5,15 +5,16 @@
 package access
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,9 @@ const (
 	Manage  Role = "manage"
 )
 
+// Roles lists the roles in that order.
+var Roles = []Role{Watch, Operate, Manage}
+
 // MayOperate reports whether the role may operate the console.
 func (r Role) MayOperate() bool { return r == Operate || r == Manage }
 
@@ -40,7 +44,7 @@ type User struct {
 	Email     string    `json:"email"`
 	Role      Role      `json:"role"`
 	Blocked   bool      `json:"blocked"`
-	Fixed     bool      `json:"fixed,omitempty"` // the first manager; not in the file, see Store.known
+	Fixed     bool      `json:"-"` // the first manager, see Store.known
 	LastLogin time.Time `json:"last_login"`
 }
 
@@ -72,14 +76,13 @@ const (
 
 // Errors that the page explains.
 var (
-	ErrBlocked = errors.New("this account is blocked")
-	ErrFixed   = errors.New("the first manager cannot be changed here")
-	ErrInvalid = errors.New("invalid value")
-	ErrUnknown = errors.New("unknown user")
+	ErrBlocked   = errors.New("this account is blocked")
+	ErrForbidden = errors.New("only for managers")
+	ErrInvalid   = errors.New("invalid value")
 )
 
 var (
-	hostPattern  = regexp.MustCompile(`^[A-Za-z0-9.-]+(:\d{1,5})?$`)
+	hostPattern  = regexp.MustCompile(`^[A-Za-z0-9.-]+$`)
 	colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`) // as a browser writes it
 )
 
@@ -171,50 +174,76 @@ func (s *Store) Data() Data {
 // Settings returns the settings.
 func (s *Store) Settings() Settings { return s.data.Load().Settings }
 
-// SetSettings checks and keeps the settings. What is nil stays as it is, because another
-// manager may just have changed that.
-func (s *Store) SetSettings(console, station, color *string) error {
+// manage applies a change of a manager. Whether by is one is decided here, in the same
+// step as the change: a request that was under way when the role was taken away, or
+// that races with it, finds the role gone.
+func (s *Store) manage(by string, f func(*Data) error) error {
 	return s.change(func(d *Data) error {
-		n := &d.Settings
-		for setting, value := range map[*string]*string{&n.Console: console, &n.Station: station, &n.Color: color} {
-			if value != nil {
-				*setting = strings.TrimSpace(*value)
-			}
+		if u, ok := s.find(d, by); !ok || u.Role != Manage {
+			return ErrForbidden
 		}
-		if n.Console != "" && !hostPattern.MatchString(n.Console) || n.Color != "" && !colorPattern.MatchString(n.Color) ||
-			len([]rune(n.Station)) > maxStation {
+		return f(d)
+	})
+}
+
+// validConsole reports whether an address is a name or an IP address, with or without
+// the UDP port of the gateway.
+func validConsole(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return hostPattern.MatchString(address)
+	}
+	_, err = strconv.ParseUint(port, 10, 16)
+	return err == nil && hostPattern.MatchString(host)
+}
+
+// SetSetting lets a manager change one setting: "console", "station" or "color".
+func (s *Store) SetSetting(by, name, value string) error {
+	value = strings.TrimSpace(value)
+	return s.manage(by, func(d *Data) error {
+		ok := false
+		switch n := &d.Settings; name {
+		case "console":
+			n.Console, ok = value, value == "" || validConsole(value)
+		case "station":
+			n.Station, ok = value, len([]rune(value)) <= maxStation
+		case "color":
+			n.Color, ok = value, colorPattern.MatchString(value)
+		}
+		if !ok {
 			return ErrInvalid
 		}
 		return nil
 	})
 }
 
-// SetUser changes the role of a user, or whether they are blocked. An empty role and a
-// nil blocked stay as they are.
-func (s *Store) SetUser(id string, role Role, blocked *bool) error {
-	if role != "" && role != Watch && role != Operate && role != Manage {
+// SetRole lets a manager change what somebody may do.
+func (s *Store) SetRole(by, id string, role Role) error {
+	if !slices.Contains(Roles, role) {
 		return ErrInvalid
 	}
-	return s.change(func(d *Data) error {
+	return s.person(by, id, func(u *User) { u.Role = role })
+}
+
+// SetBlocked lets a manager block somebody, or lift that.
+func (s *Store) SetBlocked(by, id string, blocked bool) error {
+	return s.person(by, id, func(u *User) { u.Blocked = blocked })
+}
+
+// person lets a manager change somebody. Not the first manager, so there is always one.
+func (s *Store) person(by, id string, f func(*User)) error {
+	return s.manage(by, func(d *Data) error {
 		i := byID(d, id)
-		if i < 0 {
-			return ErrUnknown
+		if i < 0 || id == s.admin {
+			return ErrInvalid
 		}
-		if id == s.admin {
-			return ErrFixed
-		}
-		u := &d.Users[i]
-		u.Role = cmp.Or(role, u.Role)
-		if blocked != nil {
-			u.Blocked = *blocked
-		}
+		f(&d.Users[i])
 		return nil
 	})
 }
 
-// user returns a user who may use the page.
-func (s *Store) user(id string) (User, bool) {
-	d := s.data.Load()
+// find returns a user as they are in d, and whether they may use the page.
+func (s *Store) find(d *Data, id string) (User, bool) {
 	i := byID(d, id)
 	if i < 0 {
 		return User{}, false
@@ -222,6 +251,9 @@ func (s *Store) user(id string) (User, bool) {
 	u := s.known(d.Users[i])
 	return u, !u.Blocked
 }
+
+// user returns a user who may use the page.
+func (s *Store) user(id string) (User, bool) { return s.find(s.data.Load(), id) }
 
 // login keeps who logged in. Somebody new may watch.
 func (s *Store) login(id, name, email string, now time.Time) error {

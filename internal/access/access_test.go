@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -42,16 +43,12 @@ func open(t *testing.T) *site {
 	h := httptest.NewServer(mux)
 	t.Cleanup(h.Close)
 	s.url = h.URL
-	address, err := url.Parse(h.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
 	store, err := Open(s.file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	s.Gate = New(Config{
-		URL: address, Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: s.login.URL,
+		Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: s.login.URL,
 	}, store, slog.New(slog.DiscardHandler))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if user, ok := s.Check(s.Token(r)); ok {
@@ -119,17 +116,21 @@ func TestLoginRolesAndHistory(t *testing.T) {
 	c, page := s.enter(t, viewer)
 	want(t, "somebody new", page, "Viewer watch")
 
-	if err := s.store.SetUser(viewer.ID, Operate, nil); err != nil {
+	if err := s.store.SetRole(boss.ID, viewer.ID, Operate); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "new role, same session", get(t, c, s.url), "Viewer operate")
-	if err := s.store.SetUser(boss.ID, Watch, nil); !errors.Is(err, ErrFixed) {
-		t.Errorf("first manager was changed: %v", err)
+	for name, err := range map[string]error{
+		"first manager":          s.store.SetRole(boss.ID, boss.ID, Watch),
+		"first manager, blocked": s.store.SetBlocked(boss.ID, boss.ID, true),
+		"unknown role":           s.store.SetRole(boss.ID, viewer.ID, "owner"),
+		"unknown person":         s.store.SetRole(boss.ID, "id-nobody", Watch),
+	} {
+		if !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
-	if err := s.store.SetUser(viewer.ID, "owner", nil); !errors.Is(err, ErrInvalid) {
-		t.Errorf("unknown role: %v", err)
-	}
-	if err := s.store.SetUser(viewer.ID, "", new(true)); err != nil {
+	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "blocked, same session", get(t, c, s.url), "")
@@ -159,7 +160,7 @@ func TestFirstManagerChanges(t *testing.T) {
 	s := open(t)
 	s.enter(t, boss)
 	s.enter(t, viewer)
-	if err := s.store.SetUser(viewer.ID, "", new(true)); err != nil {
+	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	other, err := Open(s.file, viewer.ID)
@@ -171,7 +172,7 @@ func TestFirstManagerChanges(t *testing.T) {
 			t.Errorf("%s is %+v, want the role %s", id, u, want)
 		}
 	}
-	if err := other.SetUser(boss.ID, Operate, nil); err != nil {
+	if err := other.SetRole(viewer.ID, boss.ID, Operate); err != nil {
 		t.Errorf("former first manager cannot be changed: %v", err)
 	}
 
@@ -283,28 +284,36 @@ func TestCallbackNeedsTheSameBrowser(t *testing.T) {
 	want(t, "cancelled at Microsoft", get(t, attacker, s.url+"/login/callback?error=access_denied&state="+state), "problem denied")
 }
 
-func TestCookiesOnHTTPS(t *testing.T) {
+// The address of the page is the one that the browser asked for. Only a browser on this
+// computer itself comes without https.
+func TestAddressOfThePage(t *testing.T) {
 	t.Parallel()
-	g := New(Config{URL: &url.URL{Scheme: "https", Host: "axum.example.org"}, Tenant: entra.Tenant}, &Store{}, slog.New(slog.DiscardHandler))
-	w, second := httptest.NewRecorder(), httptest.NewRecorder()
-	g.Start(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/start", nil))
-	to, err := url.Parse(w.Header().Get("Location"))
-	if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != "https://axum.example.org/login/callback" {
-		t.Errorf("sent to %v, %v", to, err)
-	}
-	g.begin(second, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/callback", http.NoBody), "id")
-	cookies := slices.Concat(w.Result().Cookies(), second.Result().Cookies())
-	if len(cookies) != 2 {
-		t.Fatalf("%d cookies", len(cookies))
-	}
-	for _, c := range cookies {
-		if !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || !strings.HasPrefix(c.Name, "__Host-") {
-			t.Errorf("cookie %v", c)
+	g := New(Config{Tenant: entra.Tenant}, &Store{}, slog.New(slog.DiscardHandler))
+	for host, local := range map[string]bool{
+		"axum.example.org": false, "axum.example.org:8443": false, "192.0.2.7:8094": false, "localhost.example.org": false,
+		"localhost": true, "localhost:8094": true, "127.0.0.1:8094": true, "[::1]:8094": true,
+	} {
+		back, prefix := "https://"+host+"/login/callback", "__Host-"
+		if local {
+			back, prefix = "http://"+host+"/login/callback", ""
 		}
-	}
-	for host, want := range map[string]bool{"axum.example.org": true, "AXUM.example.org": true, "192.0.2.7": false, "axum.example.org.example.com": false, "": false} {
-		if g.OwnHost(host) != want {
-			t.Errorf("host %q is accepted: %v", host, !want)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login/start", http.NoBody)
+		r.Host = host
+		w, second := httptest.NewRecorder(), httptest.NewRecorder()
+		g.Start(w, r)
+		to, err := url.Parse(w.Header().Get("Location"))
+		if err != nil || to.Scheme+"://"+to.Host != authority || to.Query().Get("redirect_uri") != back {
+			t.Errorf("%s: sent to %v, %v", host, to, err)
+		}
+		g.begin(second, r, "id")
+		cookies := slices.Concat(w.Result().Cookies(), second.Result().Cookies())
+		if len(cookies) != 2 {
+			t.Fatalf("%s: %d cookies", host, len(cookies))
+		}
+		for _, c := range cookies {
+			if c.Secure == local || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode || c.Path != "/" || c.Domain != "" || !strings.HasPrefix(c.Name, prefix+"axumweb-") {
+				t.Errorf("%s: cookie %v", host, c)
+			}
 		}
 	}
 }
@@ -312,21 +321,35 @@ func TestCookiesOnHTTPS(t *testing.T) {
 func TestSettings(t *testing.T) {
 	t.Parallel()
 	file := filepath.Join(t.TempDir(), "data.json")
-	s, err := Open(file, "")
+	s, err := Open(file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, bad := range []Settings{
-		{Console: "http://192.0.2.1"}, {Console: "192.0.2.1/x"}, {Console: "a b"}, {Color: "red"}, {Color: "#12345"}, {Color: "#1F56C8"}, {Station: strings.Repeat("x", 41)},
-	} {
-		if err := s.SetSettings(&bad.Console, &bad.Station, &bad.Color); !errors.Is(err, ErrInvalid) {
-			t.Errorf("%+v: %v", bad, err)
-		}
-	}
-	if err := errors.Join(s.SetSettings(new(" 192.0.2.1 "), nil, new("#1f56c8")), s.SetSettings(nil, new("Radio Één"), nil)); err != nil {
+	if err := s.login(boss.ID, boss.Name, boss.Account, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	again, err := Open(file, "")
+	for _, bad := range [][2]string{
+		{"console", "http://192.0.2.1"}, {"console", "192.0.2.1/x"}, {"console", "a b"}, {"console", "192.0.2.1:65536"},
+		{"console", "192.0.2.1:"}, {"console", ":34848"}, {"console", "192.0.2.1:1:2"},
+		{"color", "red"}, {"color", "#12345"}, {"color", "#1F56C8"}, {"color", ""},
+		{"station", strings.Repeat("x", 41)}, {"users", "x"}, {"", "x"},
+	} {
+		if err := s.SetSetting(boss.ID, bad[0], bad[1]); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%v: %v", bad, err)
+		}
+	}
+	if got := s.Settings(); got != (Settings{}) {
+		t.Errorf("a refused value changed the settings to %+v", got)
+	}
+	for _, good := range [][2]string{
+		{"console", "192.0.2.1:65535"}, {"console", "axum.example.org"}, {"console", ""}, {"console", " 192.0.2.1 "},
+		{"color", "#1f56c8"}, {"station", "Radio Één"},
+	} {
+		if err := s.SetSetting(boss.ID, good[0], good[1]); err != nil {
+			t.Errorf("%v: %v", good, err)
+		}
+	}
+	again, err := Open(file, boss.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,11 +361,64 @@ func TestSettings(t *testing.T) {
 	if err := os.RemoveAll(filepath.Dir(file)); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetSettings(nil, new("Lost"), nil); err == nil {
-		t.Error("no error without a folder")
+	if err := s.SetSetting(boss.ID, "station", "Lost"); err == nil || errors.Is(err, ErrInvalid) {
+		t.Errorf("without a folder: %v", err)
 	}
 	want(t, "station", s.Settings().Station, "Radio Één")
-	if _, err := Open(file, ""); err == nil {
+	if _, err := Open(file, boss.ID); err == nil {
 		t.Error("starts without a folder")
 	}
+}
+
+// Whoever changes something must be a manager at that very moment.
+func TestOnlyAManagerChanges(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.enter(t, boss)
+	s.enter(t, viewer)
+	changes := func(by string) []error {
+		return []error{
+			s.store.SetSetting(by, "station", "Mine"), s.store.SetRole(by, viewer.ID, Manage), s.store.SetBlocked(by, viewer.ID, false),
+		}
+	}
+	refused := func(who, by string) {
+		t.Helper()
+		for i, err := range changes(by) {
+			if !errors.Is(err, ErrForbidden) {
+				t.Errorf("%s, change %d: %v", who, i, err)
+			}
+		}
+	}
+	refused("a viewer", viewer.ID)
+	refused("a stranger", "id-nobody")
+	refused("nobody", "")
+	if err := s.store.SetRole(boss.ID, viewer.ID, Manage); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.store.SetSetting(viewer.ID, "station", "Radio"); err != nil {
+		t.Errorf("a new manager: %v", err)
+	}
+	if err := s.store.SetBlocked(boss.ID, viewer.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	refused("a blocked manager", viewer.ID)
+
+	// Somebody who loses the role while asking for it again and again does not get it back.
+	if err := errors.Join(s.store.SetBlocked(boss.ID, viewer.ID, false), s.store.SetRole(boss.ID, viewer.ID, Manage)); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 200 {
+				_ = s.store.SetRole(viewer.ID, viewer.ID, Manage)
+			}
+		})
+	}
+	if err := s.store.SetRole(boss.ID, viewer.ID, Watch); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	refused("a former manager", viewer.ID)
+	want(t, "station", s.store.Settings().Station, "Radio")
 }

@@ -1,11 +1,13 @@
 "use strict";
 /* Connection to the program that talks to the console. The simulator has the same shape:
-   start(), send(msg) and the callbacks onOpen, onBatch(messages) and onLost.
+   start(), send(msg) and the callbacks onOpen, onBatch(messages) and onLost. onLogin is called
+   when the program says that nobody is logged in.
    What cannot be sent at once is dropped. There is no queue on purpose. */
 Axum.WebSocketLink = class {
   static CHECK_MS = 1000;
   static SILENCE_MS = 5000;      // the program sends "alive" every 2 seconds
   static MAX_BUFFER = 2048;      // a full buffer would make operations arrive late
+  static LOGIN = 4401;           // the program closes with this code
 
   constructor(url, handlers) {
     this.url = url;
@@ -31,7 +33,10 @@ Axum.WebSocketLink = class {
       this.tries = 0;
       this.handlers.onBatch(batch);
     };
-    ws.onclose = () => { if (ws === this.ws) this.lose(); };
+    ws.onclose = event => {
+      if (ws !== this.ws) return;
+      if (event.code === Axum.WebSocketLink.LOGIN) this.handlers.onLogin(); else this.lose();
+    };
     this.watchdog = setInterval(() => { if (Date.now() - heard > Axum.WebSocketLink.SILENCE_MS) this.lose(); }, Axum.WebSocketLink.CHECK_MS);
   }
 
