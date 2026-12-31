@@ -205,4 +205,4 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
 
 A red light or `open` is `null` as long as the console has not sent it: for a moment after it comes back, and longer when it has no function on the console. Do not take `null` for off or closed.
 
-The console sends the position of a fader once. If that message gets lost, `open` and `level` keep the old value until the fader moves again or the connection is made again. The page has the same limit.
+If a position of a module fader gets lost, `open` and `level` keep the old value until the next position arrives. The page has the same limit.
