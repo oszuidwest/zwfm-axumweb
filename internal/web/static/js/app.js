@@ -92,8 +92,11 @@
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
 
-  /* Can also arrive later with other panels. Numbers may then mean something else, so all values expire. */
+  /* The first message, and it can arrive later with other panels, even of another console. Numbers may then
+     mean something else, so all values expire. */
   function onPanels(list) {
+    whoAmI();
+    closeDialog();
     controls.releaseAll();
     if (!store.fresh) store.expire();
     store.clearPanels();
@@ -307,7 +310,6 @@
     url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
     url.search = url.hash = "";
     link = new Axum.WebSocketLink(url.href, handlers);
-    whoAmI();
   }
   if (location.protocol === "file:" && !query.has("demo")) notice(t("noServer"));
   else link.start();

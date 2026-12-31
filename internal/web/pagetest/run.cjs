@@ -434,6 +434,10 @@ const parts = {
     await p.reload(); await p.waitForTimeout(500);
     check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage.html");
     check("the panel buttons fit beside a long name", await p.evaluate(() => { const nav = document.getElementById("toggles"); return nav.scrollWidth <= nav.clientWidth; }));
+    await p.click("#mode");
+    me = { ...me, station: "Radio Two", color: "#008800" };
+    mock.send({ t: "panels", v: [FADERS] }, status()); await p.waitForTimeout(400);
+    check("another console: the question closes and the name and colour follow", await p.isHidden("#ask") && await p.innerText("#title") === "Radio Two" && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "#008800");
     await p.setViewportSize({ width: 390, height: 844 }); await p.reload(); await p.waitForTimeout(500);
     check("the panels fit under the bar with the name", await p.evaluate(() => document.documentElement.scrollHeight) <= 844);
     await p.click("#me summary");
