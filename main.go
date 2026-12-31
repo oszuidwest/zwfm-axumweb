@@ -50,7 +50,12 @@ type config struct {
 	refreshEvery time.Duration // between two looks at the panels of a connected console
 }
 
-var idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+var (
+	idPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+	// The address of the page, as a browser sends it. Microsoft only allows http for localhost.
+	addressPattern = regexp.MustCompile(`(?i)^(https://[a-z0-9.-]+|http://localhost)(:[1-9][0-9]{0,4})?/?$`)
+)
 
 // loadConfig reads the environment. What a manager can change is on the page instead.
 func loadConfig(env func(string) string) (config, error) {
@@ -78,9 +83,8 @@ func loadConfig(env func(string) string) (config, error) {
 		return cfg, errors.New("AXUMWEB_TENANT_ID and AXUMWEB_ADMIN must be IDs like 00000000-0000-0000-0000-000000000000")
 	}
 	u, err := url.Parse(strings.TrimSuffix(address, "/"))
-	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil ||
-		u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost") {
-		return cfg, fmt.Errorf("AXUMWEB_URL %q must be like https://axum.example.org; Microsoft only allows http for localhost", address)
+	if err != nil || !addressPattern.MatchString(address) {
+		return cfg, fmt.Errorf("AXUMWEB_URL %q must be like https://axum.example.org, or http://localhost; write a name with letters like ü in its xn-- form", address)
 	}
 	port := map[string]string{"http": ":80", "https": ":443"}[u.Scheme] // a browser leaves it out
 	cfg.login.URL = &url.URL{Scheme: u.Scheme, Host: strings.TrimSuffix(u.Host, port)}

@@ -92,7 +92,7 @@ func (b *browser) wait(what string, match func(message) bool) {
 
 // ownPort returns a port that the system does not give to others while it is closed
 // for a moment.
-func ownPort(n int) int { return 10000*n + os.Getpid()%10000 }
+func ownPort(n int) int { return 10000*n + os.Getpid()%2700 } // Linux gives out 32768 and up
 
 // talkback waits until the talkback of module 1 is on or off.
 func talkback(t *testing.T, console *rack.Rack, want bool) {
@@ -357,7 +357,7 @@ func TestLoadConfig(t *testing.T) {
 		{"complete", "", "", "https://axum.example.org"},
 		{"on this computer", "AXUMWEB_URL", "http://localhost:8094", "http://localhost:8094"},
 		{"slash at the end", "AXUMWEB_URL", "https://axum.example.org/", "https://axum.example.org"},
-		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443?", "https://axum.example.org"},
+		{"what a browser leaves out", "AXUMWEB_URL", "https://axum.example.org:443", "https://axum.example.org"},
 		{"the same without encryption", "AXUMWEB_URL", "http://localhost:80", "http://localhost"},
 		{"no address", "AXUMWEB_URL", "", "set AXUMWEB_URL"},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
@@ -365,7 +365,11 @@ func TestLoadConfig(t *testing.T) {
 		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", "https://axum.example.org"},
 		{"IP address", "AXUMWEB_URL", "http://192.0.2.10:8094", "https"},
 		{"with a path", "AXUMWEB_URL", "https://example.org/axum", "https"},
+		{"with a question mark", "AXUMWEB_URL", "https://axum.example.org?", "https"},
+		{"with a name", "AXUMWEB_URL", "https://sam@axum.example.org", "https"},
 		{"no scheme", "AXUMWEB_URL", "axum.example.org", "https"},
+		{"letters that a browser rewrites", "AXUMWEB_URL", "https://büro.example.org", "xn--"},
+		{"a port that a browser rewrites", "AXUMWEB_URL", "https://axum.example.org:08094", "https"},
 		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
 		{"account name", "AXUMWEB_ADMIN", "boss@example.org", "AXUMWEB_ADMIN"},
 	}
