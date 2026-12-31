@@ -26,8 +26,8 @@ const (
 	// confirmWait is how long the confirmation of a release may take. On a real console it
 	// took up to 90 ms.
 	confirmWait = 500 * time.Millisecond
-	// longPress is what the engine takes for a long press (engine.h:23): then the release
-	// switches the button back.
+	// longPress is what the engine takes for a long press (engine.h:23). With auto momentary
+	// on, the release then switches the button back.
 	longPress = 750 * time.Millisecond
 	// retryMax is the longest wait before connecting again.
 	retryMax = 30 * time.Second
@@ -110,14 +110,20 @@ type node struct {
 	// short silence the value can be an old one, see limits.load.
 	ready   bool
 	values  map[uint16]any
-	faders  map[uint16]int       // newest position that still has to be sent
-	pressed map[uint16]time.Time // buttons pressed on this connection, and since when
+	faders  map[uint16]int   // newest position that still has to be sent
+	pressed map[uint16]press // buttons pressed on this connection
 	// released has the time of every release that the engine still has to confirm.
 	released map[uint16]time.Time
 	// held has the buttons that may still be pressed on the console: they were pressed
 	// when the connection was lost, or the release got lost. The time is when the console
-	// was heard again after that, or zero if the panel had to get an address first.
+	// was heard again after that. If the panel lost its address, b.missing counts.
 	held map[uint16]time.Time
+}
+
+// press is a button that is held.
+type press struct {
+	since time.Time
+	off   bool // the button was off before
 }
 
 func (n *node) addressed() bool {
@@ -234,7 +240,7 @@ func newNode(number int, p PanelConfig, kind panel.Kind) *node {
 		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top},
 		kind:   kind,
 		values: map[uint16]any{}, faders: map[uint16]int{},
-		pressed: map[uint16]time.Time{}, released: map[uint16]time.Time{}, held: map[uint16]time.Time{},
+		pressed: map[uint16]press{}, released: map[uint16]time.Time{}, held: map[uint16]time.Time{},
 		Identity: mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique},
 		Parent:   parentIdentity, Description: kind.Description, Name: cmp.Or(p.Name, p.Title),
 		Firmware: p.Firmware, Objects: kind.Objects,
@@ -496,9 +502,7 @@ func (b *Bridge) refresh() {
 			for number := range n.pressed {
 				n.held[number] = time.Time{}
 			}
-			for number := range n.released {
-				n.held[number] = time.Time{}
-			}
+			maps.Copy(n.held, n.released)
 			clear(n.pressed)
 			clear(n.released)
 		}
@@ -616,10 +620,12 @@ func (b *Bridge) letGo(n *node, number uint16, now time.Time) {
 }
 
 // askConfirmation gives a release an id, because the engine confirms a message that has
-// one (mbn-lib, object.c:430-435). Not after a short press: a release that comes seconds
-// later would make it a long one, and switch off what that press switched on.
+// one (mbn-lib, object.c:430-435). This is only for a button that a long press switched
+// on: if that one is still on later, the release got lost. A button that was on before
+// can be on again because of the release. After a short press a button can stay on, and a
+// late release could switch it off.
 func (n *node) askConfirmation(m *mambanet.Message, number uint16, now time.Time) {
-	if now.Sub(n.pressed[number]) < longPress {
+	if p := n.pressed[number]; !p.off || now.Sub(p.since) < longPress {
 		return
 	}
 	m.ID = uint32(number)
@@ -718,7 +724,7 @@ func (b *Bridge) Sensor(panel int, object uint16, value float64) error {
 		delete(n.held, object)
 		delete(n.released, object)
 		if number == 1 {
-			n.pressed[object] = time.Now()
+			n.pressed[object] = press{time.Now(), n.values[object] == 0.0}
 		} else {
 			n.askConfirmation(&m, object, time.Now())
 			delete(n.pressed, object)

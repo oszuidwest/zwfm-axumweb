@@ -457,7 +457,7 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
 	}
 	n := b.nodes[0]
-	n.pressed[button] = start.Add(-time.Minute)
+	n.pressed[button] = press{}
 	// The console takes the address and gives it back before the next tick.
 	b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
 	b.handle(assignment(n.Identity, 8), start)
@@ -516,20 +516,22 @@ func TestLostRelease(t *testing.T) {
 		message mambanet.Message
 	}
 	for _, tt := range []struct {
-		name  string
-		held  time.Duration
-		steps []step
-		want  int // releases after the first one
+		name   string
+		before uint32 // value of the button
+		held   time.Duration
+		steps  []step
+		want   int // releases after the first one
 	}{
-		{"confirmed", time.Second, []step{{90 * time.Millisecond, confirmation(8)}, {time.Second, lamp(1)}, {4 * time.Second, lamp(1)}}, 0},
-		{"another panel confirmed", time.Second, []step{{90 * time.Millisecond, confirmation(9)}, {time.Second, other}, {4 * time.Second, other}}, 1},
-		{"still on", time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 1},
-		{"the value of the press comes late", time.Second, []step{{40 * time.Millisecond, lamp(0)}, {time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
-		{"only the confirmation is lost", time.Second, []step{{time.Second, other}, {1900 * time.Millisecond, lamp(0)}, {4 * time.Second, other}}, 0},
-		{"off, and on again on the console", time.Second, []step{{time.Second, lamp(0)}, {2 * time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
-		{"not back long enough", time.Second, []step{{time.Second, other}, {2900 * time.Millisecond, other}}, 0},
-		{"silent again", time.Second, []step{{time.Second, other}, {1100 * time.Millisecond, other}, {4 * time.Second, mambanet.Message{}}}, 0},
-		{"short press", 700 * time.Millisecond, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
+		{"confirmed", 0, time.Second, []step{{90 * time.Millisecond, confirmation(8)}, {time.Second, lamp(1)}, {4 * time.Second, lamp(1)}}, 0},
+		{"another panel confirmed", 0, time.Second, []step{{90 * time.Millisecond, confirmation(9)}, {time.Second, other}, {4 * time.Second, other}}, 1},
+		{"still on", 0, time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 1},
+		{"the value of the press comes late", 0, time.Second, []step{{40 * time.Millisecond, lamp(0)}, {time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
+		{"only the confirmation is lost", 0, time.Second, []step{{time.Second, other}, {1900 * time.Millisecond, lamp(0)}, {4 * time.Second, other}}, 0},
+		{"off, and on again on the console", 0, time.Second, []step{{time.Second, lamp(0)}, {2 * time.Second, lamp(1)}, {4 * time.Second, other}}, 0},
+		{"not back long enough", 0, time.Second, []step{{time.Second, other}, {2900 * time.Millisecond, other}}, 0},
+		{"silent again", 0, time.Second, []step{{time.Second, other}, {1100 * time.Millisecond, other}, {4 * time.Second, mambanet.Message{}}}, 0},
+		{"short press", 0, 700 * time.Millisecond, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
+		{"was on already", 1, time.Second, []step{{time.Second, other}, {4 * time.Second, other}}, 0},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
@@ -539,10 +541,14 @@ func TestLostRelease(t *testing.T) {
 			for i, n := range b.nodes {
 				b.handle(assignment(n.Identity, uint32(8+i)), start)
 			}
-			b.handle(lamp(1), start)
+			b.handle(lamp(tt.before), start)
 			s := &session{Bridge: b}
 			operate(t, s, 1, button, 1)
-			b.nodes[0].pressed[button] = time.Now().Add(-tt.held)
+			if p := b.nodes[0].pressed[button]; p.off != (tt.before == 0) {
+				t.Errorf("off before the press is %v", p.off)
+			}
+			b.handle(lamp(1), start)
+			b.nodes[0].pressed[button] = press{time.Now().Add(-tt.held), tt.before == 0}
 			operate(t, s, 1, button, 0)
 			start = time.Now()
 			releases := func() int {
