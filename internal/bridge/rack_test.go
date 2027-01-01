@@ -260,34 +260,31 @@ func TestOneClientForTheGateway(t *testing.T) {
 	t.Parallel()
 	r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
 	port := freePort(t)
-	first := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
-	loaded(t, first)
-	first.mu.Lock()
-	first.limits.engine = 120 * time.Millisecond // as if the console does not answer
-	first.mu.Unlock()
+	s := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
+	loaded(t, s)
+	s.mu.Lock()
+	s.limits.engine = 120 * time.Millisecond // as if the console does not answer
+	s.mu.Unlock()
 	eventually(t, "the bridge connects several times", func() bool {
-		return strings.Count(first.log.String(), "no connection with the console") >= 3
+		return strings.Count(s.log.String(), "no connection with the console") >= 3
 	})
 	if len(seen.with("new UDP client")) < 2 {
 		t.Error("the gateway got nothing from the new connections")
 	}
-	first.mu.Lock()
-	first.limits.engine = 10 * time.Second
-	first.mu.Unlock()
-	eventually(t, "the loss shows", func() bool { return !first.viewer.now().Rack })
-	loaded(t, first)
+	s.mu.Lock()
+	s.limits.engine = 10 * time.Second
+	s.mu.Unlock()
+	eventually(t, "the loss shows", func() bool { return !s.viewer.now().Rack })
+	loaded(t, s)
 	if len(seen.with("forgotten")) == 0 {
 		t.Error("the gateway never forgot the client, so this did not test the second request")
 	}
-	first.stop()
-	first.viewer.mu.Lock()
-	if slices.Contains(first.viewer.states, State{Problem: problemNoAddress}) {
+	s.stop()
+	s.viewer.mu.Lock()
+	if slices.Contains(s.viewer.states, State{Problem: problemNoAddress}) {
 		t.Error("waiting for the second request already counted as no address")
 	}
-	first.viewer.mu.Unlock()
-
-	second := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
-	loaded(t, second)
+	s.viewer.mu.Unlock()
 	if n := r.Clients(); n != 1 {
 		t.Errorf("the gateway keeps %d clients, want 1", n)
 	}

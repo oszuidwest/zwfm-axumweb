@@ -102,13 +102,10 @@ func (s *Server) now() (src *source, state bridge.State, values []bridge.Update)
 	s.mu.Lock()
 	src = s.source
 	s.mu.Unlock()
-	var once sync.Once
-	first := make(chan struct{})
-	cancel := src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
-		once.Do(func() { state, values = now, all; close(first) })
-	})
-	defer cancel()
-	<-first
+	var once sync.Once // a change can follow before the cancel
+	src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
+		once.Do(func() { state, values = now, all })
+	})()
 	return src, state, values
 }
 

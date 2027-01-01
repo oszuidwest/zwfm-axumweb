@@ -59,18 +59,13 @@ func (c *client) follow(src *source) {
 	clear(c.touches)
 	c.signal()
 	c.mu.Unlock()
-	c.unsubscribe = src.surface.Subscribe(func(state bridge.State, updates []bridge.Update) {
-		c.update(src, state, updates)
-	})
+	c.unsubscribe = src.surface.Subscribe(c.update)
 }
 
-// update receives the state and values of a source. It never blocks.
-func (c *client) update(src *source, state bridge.State, updates []bridge.Update) {
+// update receives the state and values of the source. It never blocks.
+func (c *client) update(state bridge.State, updates []bridge.Update) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if src != c.source { // a last call from the previous source
-		return
-	}
 	if !c.known || state != c.state {
 		c.statusDue = true
 	}
@@ -85,7 +80,7 @@ func (c *client) update(src *source, state bridge.State, updates []bridge.Update
 	}
 	c.known, c.state = true, state
 	for _, u := range updates {
-		if panel.Hidden(src.kinds[u.Panel], u.Object) {
+		if panel.Hidden(c.source.kinds[u.Panel], u.Object) {
 			continue
 		}
 		if v, ok := u.Value.(float64); ok && (math.IsNaN(v) || math.IsInf(v, 0)) {

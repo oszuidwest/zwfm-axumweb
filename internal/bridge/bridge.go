@@ -165,7 +165,7 @@ type Bridge struct {
 	other       time.Time // last sign of another program with our identity, or zero
 	state       State
 	out         []mambanet.Message
-	subscribers map[*subscriber]bool
+	subscribers map[*func(State, []Update)]bool
 }
 
 var _ Surface = (*Bridge)(nil)
@@ -182,7 +182,7 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 		retryFirst:  time.Second,
 		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
 		parent:      newParent(),
-		subscribers: map[*subscriber]bool{},
+		subscribers: map[*func(State, []Update)]bool{},
 	}
 	if config.Address == "" {
 		return nil, errors.New("console address is missing")
@@ -227,6 +227,23 @@ func newNode(number int, p PanelConfig, kind panel.Kind) *node {
 
 // Panels implements Surface.
 func (b *Bridge) Panels() []Panel { return slices.Clone(b.panels) }
+
+// Subscribe implements Surface.
+func (b *Bridge) Subscribe(f func(State, []Update)) (cancel func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.subscribers[&f] = true
+	var values []Update
+	if b.state.Rack {
+		values = b.known()
+	}
+	f(b.state, values)
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.subscribers, &f)
+	}
+}
 
 // Run keeps the connection open until ctx ends, and then releases the pressed buttons.
 // Without a configured panel it does not connect at all.
@@ -517,8 +534,8 @@ func (b *Bridge) refresh() {
 }
 
 func (b *Bridge) publish(updates []Update) {
-	for s := range b.subscribers {
-		s.add(b.state, updates)
+	for f := range b.subscribers {
+		(*f)(b.state, updates)
 	}
 }
 

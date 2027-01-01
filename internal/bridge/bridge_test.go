@@ -821,48 +821,6 @@ func TestSensorRefuses(t *testing.T) {
 	}
 }
 
-func TestSlowSubscriber(t *testing.T) {
-	t.Parallel()
-	c := newConsole(t)
-	s := connect(t, c, nil)
-	s.ready(t)
-	block := make(chan struct{})
-	slow := &viewer{}
-	calls := 0
-	defer s.Subscribe(func(state State, updates []Update) {
-		calls++
-		if calls == 2 {
-			<-block
-		}
-		slow.receive(state, updates)
-	})()
-	eventually(t, "the slow one gets the first values", func() bool { return slow.has(Update{1, 1104, 512.0}) })
-	for i := range 200 {
-		c.set(1000, 1104, position(uint32(i)))
-	}
-	eventually(t, "the other one gets everything", func() bool { return s.viewer.has(Update{1, 1104, 199.0}) })
-	s.mu.Lock()
-	for sub := range s.subscribers {
-		if len(sub.queue) > 1 {
-			t.Errorf("%d calls are waiting for a slow subscriber, want them merged into 1", len(sub.queue))
-		}
-	}
-	s.mu.Unlock()
-	operate(t, s, 1, 1032, 1)
-	eventually(t, "operating goes on", func() bool { ops, _ := c.received(); return len(ops) == 1 })
-	c.drop()
-	eventually(t, "the other one sees the loss", func() bool { return !s.viewer.now().Rack })
-	c.comeBack()
-	s.ready(t)
-	close(block)
-	eventually(t, "the slow one catches up", func() bool { return slow.now().Rack && slow.has(Update{1, 1104, 199.0}) })
-	slow.mu.Lock()
-	defer slow.mu.Unlock()
-	if !slices.ContainsFunc(slow.states, func(s State) bool { return !s.Rack }) {
-		t.Error("the slow one never heard that the old values were stale")
-	}
-}
-
 func TestCancelStopsCalls(t *testing.T) {
 	t.Parallel()
 	c := newConsole(t)
@@ -870,7 +828,9 @@ func TestCancelStopsCalls(t *testing.T) {
 	s.ready(t)
 	v := &viewer{}
 	cancel := s.Subscribe(v.receive)
-	eventually(t, "the subscriber is working", func() bool { return v.has(Update{1, 1104, 512.0}) })
+	if !v.has(Update{1, 1104, 512.0}) {
+		t.Error("no values at once")
+	}
 	cancel()
 	c.set(1000, 1104, position(1))
 	eventually(t, "others still get changes", func() bool { return s.viewer.has(Update{1, 1104, 1.0}) })

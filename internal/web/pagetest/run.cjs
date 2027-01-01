@@ -303,7 +303,7 @@ const parts = {
   async "WebSocket"(check) {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, label(1056, "PFL"), status(), set(1104, 512)],
       msg => [status({ operating: msg.v })]);
-    const p = await open("", { mock }), { got, sockets } = mock;
+    const p = await open("", { mock, clock: true }), { got, sockets } = mock;
     check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
     check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
     await p.operate(); got.length = 0;
@@ -316,7 +316,7 @@ const parts = {
     await p.operate(); await p.press(".fader");
     await p.waitForTimeout(7000);
     check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
-    mock.silent = true; await p.waitForTimeout(6800);
+    mock.silent = true; await p.clock.fastForward(6800); await p.waitForTimeout(100);
     check("program goes silent: loss reported within 7 s", sockets.length >= 3 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
     await p.mouse.up();
   },

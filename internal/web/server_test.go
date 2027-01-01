@@ -33,7 +33,7 @@ type operation struct {
 	value  float64
 }
 
-// fakeSurface holds its lock while calling subscribers, like a real bridge may.
+// fakeSurface holds its lock while calling subscribers, like the bridge.
 type fakeSurface struct {
 	mu         sync.Mutex
 	state      bridge.State
@@ -322,9 +322,6 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
 	b.mustAnswer("no-console", false)
 
-	w.mu.Lock()
-	late := w.subscribers[0]
-	w.mu.Unlock()
 	b.seen = nil
 	surface := &fakeSurface{
 		state:  bridge.State{Rack: true},
@@ -332,7 +329,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 		subs:   map[int]func(bridge.State, []bridge.Update){},
 	}
 	s.Use(surface, Labels{1: {1056: "PFL"}})
-	late(bridge.State{Problem: "late"}, nil) // the old surface may still finish a call
+	w.Report("late") // the old surface must not be heard any more
 	b.until("value", func(m message) bool { return m.T == "set" && m.V == 512.0 })
 
 	var order []string
@@ -379,7 +376,7 @@ func TestConsoleDropsOutWhileAButtonIsHeld(t *testing.T) {
 	other.until("busy", func(m message) bool { return m.T == "status" && m.Busy })
 	b.seen = nil
 
-	// The bridge may hold its lock here, so publish must not wait for Server.mu.
+	// The bridge holds its lock here, so publish must not wait for Server.mu.
 	// The first status already has operating false; the loop below checks that.
 	e.mu.Lock()
 	e.surface.publish(bridge.State{Problem: "no-connection"})

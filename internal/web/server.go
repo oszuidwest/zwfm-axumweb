@@ -128,7 +128,7 @@ type Server struct {
 	holdWait   time.Duration // the browser repeats every half second what is held
 
 	// mu is held while calling a Surface, so nothing can overtake a release. The
-	// Surface may hold its own lock while it calls client.update, which therefore
+	// Surface holds its own lock while it calls client.update, which therefore
 	// only takes client.mu.
 	mu       sync.Mutex
 	source   *source

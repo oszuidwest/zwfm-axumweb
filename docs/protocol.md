@@ -77,9 +77,9 @@ type State struct {
 // Surface is what the web package needs. *Bridge implements it.
 type Surface interface {
 	Panels() []Panel
-	// Subscribe calls f with the state and all known values first, then with changes.
-	// While f is busy, changes are combined: only the newest state and values count.
-	// Calls are ordered and never concurrent; f must not block. cancel stops the calls.
+	// Subscribe calls f at once with the state and all known values, and then with every
+	// change until cancel. Calls are ordered and never concurrent. The surface holds its
+	// lock during a call, so f must not block or use the surface.
 	Subscribe(f func(State, []Update)) (cancel func())
 	// Sensor sends an operation to the console. It checks object, direction and range.
 	// It fails when the console is not connected; nothing is queued for later.
