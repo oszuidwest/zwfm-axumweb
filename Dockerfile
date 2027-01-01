@@ -14,6 +14,8 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
 
 FROM alpine:3.25
 
+RUN apk --no-cache upgrade
+
 COPY --from=builder /out/axumweb /usr/local/bin/axumweb
 
 USER 1000:1000
