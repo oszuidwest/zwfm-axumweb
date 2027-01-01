@@ -30,8 +30,7 @@ import (
 const (
 	defaultListen = "127.0.0.1:8094"
 	dataFile      = "axumweb.json" // the users and settings
-	gatewayPort   = "34848"
-	localPort     = 34849 // always the same, see bridge.Config
+	localPort     = 34849          // always the same, see bridge.Config
 	retryMax      = 30 * time.Second
 	refreshEvery  = time.Minute
 	addressEvery  = time.Second
@@ -102,14 +101,6 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 	return all, changed
 }
 
-// open prepares the connection. Nothing is sent yet.
-func open(cfg config, address string, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, error) {
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		address = net.JoinHostPort(address, gatewayPort)
-	}
-	return bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: panels}, log)
-}
-
 // start connects with the console. stop waits until the connection is closed.
 func start(console *bridge.Bridge) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -146,7 +137,7 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 			problem, err = "no-panels", errors.New("no software panel has functions assigned")
 		} else if err == nil && changed && (console == nil || !console.Pending()) {
 			var next *bridge.Bridge
-			if next, err = open(cfg, address, all, log); err == nil {
+			if next, err = bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: all}, log); err == nil {
 				// Nobody can operate next before it is connected, so also not halfway.
 				server.Use(next)
 				if stop != nil {

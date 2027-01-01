@@ -59,7 +59,7 @@ type limits struct {
 
 // Config tells which console to use and which panels to be.
 type Config struct {
-	Address string // host:port of the gateway
+	Address string // of the gateway, with or without the UDP port
 	// LocalPort is the UDP port to send from; 0 means any. It must be
 	// fixed for a real console. The gateway has 999 places for UDP clients, uses one
 	// for every address and port that sends something, never frees it if no node got
@@ -295,15 +295,13 @@ func (b *Bridge) serve(ctx context.Context, c *connection) error {
 				b.release(n)
 			}
 			b.mu.Unlock()
-			return c.send(b.outgoing())
-		case messages, ok := <-c.received:
+			return c.Send(b.outgoing()...)
+		case m, ok := <-c.received:
 			if !ok {
 				return c.err
 			}
 			b.mu.Lock()
-			for _, m := range messages {
-				b.handle(m, time.Now())
-			}
+			b.handle(m, time.Now())
 			b.mu.Unlock()
 		case <-ticker.C:
 			b.mu.Lock()
@@ -314,7 +312,7 @@ func (b *Bridge) serve(ctx context.Context, c *connection) error {
 			}
 		case <-b.wake:
 		}
-		if err := c.send(b.outgoing()); err != nil {
+		if err := c.Send(b.outgoing()...); err != nil {
 			return err
 		}
 	}
