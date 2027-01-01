@@ -2,11 +2,12 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": { "includes": ["internal/web/static/**", "internal/web/pagetest/**"] },
   "formatter": { "enabled": false },
-  "assist": { "enabled": false },
+  "javascript": { "globals": ["Axum", "inject", "steps"] },
   "linter": {
     "rules": {
       "a11y": { "useAnchorContent": "off", "useHeadingContent": "off" },
       "complexity": { "noImportantStyles": "off" },
+      "correctness": { "noUndeclaredVariables": "error" },
       "performance": { "useDomNodeTextContent": "off" },
       "style": { "noDescendingSpecificity": "off", "useTemplate": "off" },
       "suspicious": {
