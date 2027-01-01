@@ -31,7 +31,7 @@ button { cursor: pointer; touch-action: manipulation; }
   position: relative; z-index: 10; flex: none; min-height: 56px;
   display: flex; align-items: center; justify-content: flex-end; gap: 12px;
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
-  border-bottom: 2px solid #1c2033;
+  border: solid #1c2033; border-width: 0 0 2px;
   background: var(--card);
 }
 h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
@@ -157,7 +157,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 
   /* On a phone the bar is one row at the bottom, near the thumb: iOS blurs the top edge of a page on the home screen.
      Its height stays the same while operating, so the panels do not move. */
-  #bar { order: 1; flex-wrap: nowrap; gap: 8px; min-height: 0; padding-block: 4px max(4px, env(safe-area-inset-bottom) - 12px); border-width: 2px 0 0; border-top: 2px solid #1c2033; }
+  #bar { order: 1; flex-wrap: nowrap; gap: 8px; min-height: 0; padding-block: 4px max(4px, env(safe-area-inset-bottom) - 12px); border-width: 2px 0 0; }
   #bar .status { font-size: 12px; line-height: 15px; }
   [data-mode="operate"] .status strong { display: none; }
   #bar .mode { width: 152px; height: 36px; padding: 0 10px; gap: 8px; }
