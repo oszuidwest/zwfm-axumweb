@@ -49,9 +49,7 @@ h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
   position: absolute; z-index: 20; top: calc(100% + 8px); display: grid;
   background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 12px;
 }
-.demo-menu { left: 0; width: 272px; gap: 8px; padding: 16px; }
-.demo-menu p { margin: 0; color: var(--ink-2); }
-.demo-menu button, .ask-buttons button, .notice button {
+.ask-buttons button, .notice button {
   height: 36px; padding: 0 12px; text-align: left;
   background: #fff; border: 1px solid var(--line); border-radius: 8px;
 }

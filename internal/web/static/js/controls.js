@@ -52,6 +52,11 @@ Axum.Controls = class {
 
   /* Shared by everything you can hold: mouse, finger and key always end in release. */
   bindHold(el, id, { begin, move, key }) {
+    key ??= event => {                         // a button: the space bar or Enter
+      if (event.key !== " " && event.key !== "Enter") return false;
+      if (!event.repeat) begin();
+      return true;
+    };
     let pointer = null;
     const free = () => { pointer = null; this.release(id); };
     el.addEventListener("pointerdown", event => {
@@ -82,14 +87,7 @@ Axum.Controls = class {
       this.emit(n, o, 1);
       return true;
     };
-    this.bindHold(el, id, {
-      begin: press,
-      key: event => {
-        if (event.key !== " " && event.key !== "Enter") return false;
-        if (!event.repeat) press();
-        return true;
-      },
-    });
+    this.bindHold(el, id, { begin: press });
   }
 
   /* Plus or minus of an encoder: one step, repeated while held. */
@@ -103,14 +101,7 @@ Axum.Controls = class {
       step(450);
       return true;
     };
-    this.bindHold(el, id, {
-      begin: press,
-      key: event => {
-        if (event.key !== " " && event.key !== "Enter") return false;
-        if (!event.repeat) press();
-        return true;
-      },
-    });
+    this.bindHold(el, id, { begin: press });
   }
 
   /* Fader or knob, 0-1023. Dragging is relative: a touch alone changes nothing.

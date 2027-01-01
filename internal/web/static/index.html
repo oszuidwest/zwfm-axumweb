@@ -14,7 +14,6 @@
 <script defer src="js/texts.js"></script>
 <script defer src="js/store.js"></script>
 <script defer src="js/link.js"></script>
-<script defer src="js/simulator.js"></script>
 <script defer src="js/controls.js"></script>
 <script defer src="js/art.js"></script>
 <script defer src="js/panels.js"></script>
@@ -25,16 +24,6 @@
 <header class="bar" id="bar">
   <h1 id="title" translate="no">Axum</h1>
   <nav id="toggles" data-t-label="showPanels"></nav>
-  <details class="demo" id="demo" hidden>
-    <summary>Demo</summary>
-    <div class="demo-menu">
-      <p data-t="demoText"></p>
-      <button type="button" id="demo-show" data-t="demoShow"></button>
-      <button type="button" id="demo-drop" data-t="demoDrop"></button>
-      <button type="button" id="demo-rack" data-t="demoRack"></button>
-      <button type="button" id="demo-busy" data-t="demoBusy"></button>
-    </div>
-  </details>
   <div class="status" role="status"><strong id="status-main" data-t="connecting"></strong><span id="status-sub" data-t="operatingBlocked"></span></div>
   <button type="button" class="mode" id="mode" role="switch" aria-checked="false" disabled><i aria-hidden="true"></i><span id="mode-text" data-t="modeOff"></span></button>
   <details class="people" id="people" name="menu" hidden>
@@ -56,7 +45,7 @@
 </main>
 <dialog id="ask" aria-labelledby="ask-title">
   <form id="ask-form" method="dialog">
-    <h2 id="ask-title" data-t="askTitle"></h2>
+    <h2 id="ask-title" data-t="askOk"></h2>
     <p data-t="askText"></p>
     <p class="warn" id="ask-busy" role="alert" hidden></p>
     <p class="error" id="ask-error" role="alert"></p>

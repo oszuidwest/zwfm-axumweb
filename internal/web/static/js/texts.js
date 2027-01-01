@@ -51,8 +51,6 @@ Axum.TEXTS = {
     "notice.no-console": "There is no contact with the console, so nobody can operate now.",
     "notice.unknown": "Operating was refused. See the log of the program.",
 
-    noServer: "Open this page through the program, or add ?demo to the address.",
-    askTitle: "Switch on operating",
     askText: "The console may be on air. Everything you touch here works at once.",
     askBusy: "{name} is operating now. If you take over, operating stops there.",
     cancel: "Cancel",
@@ -83,12 +81,6 @@ Axum.TEXTS = {
     notOnAir: "Not on air",
     redLight: "Red light",
     levelMeter: "Level meter {nr} {names}",
-    demoText: "Simulated console. No real console is connected.",
-    demoShow: "Play a broadcast",
-    demoShowStop: "Stop playing",
-    demoDrop: "Connection away for 5 seconds",
-    demoRack: "Console away for 5 seconds",
-    demoBusy: "Another browser takes over",
 
     /* Login and management. */
     loginButton: "Log in with Microsoft",
@@ -170,8 +162,6 @@ Axum.TEXTS = {
     "notice.no-console": "Er is geen contact met de mengtafel. Daarom kan nu niemand bedienen.",
     "notice.unknown": "Bediening is geweigerd. Kijk in het log van het programma.",
 
-    noServer: "Open deze pagina via het programma, of zet ?demo achter het adres.",
-    askTitle: "Bediening aanzetten",
     askText: "De mengtafel kan op zender zijn. Alles wat je hier aanraakt, werkt direct.",
     askBusy: "{name} bedient nu. Neem je over, dan stopt de bediening daar.",
     cancel: "Annuleren",
@@ -202,12 +192,6 @@ Axum.TEXTS = {
     notOnAir: "Niet on air",
     redLight: "Rood licht",
     levelMeter: "Niveaumeter {nr} {names}",
-    demoText: "Gesimuleerde mengtafel. Er is geen echte tafel verbonden.",
-    demoShow: "Uitzending naspelen",
-    demoShowStop: "Stop met naspelen",
-    demoDrop: "Verbinding 5 seconden weg",
-    demoRack: "Mengtafel 5 seconden weg",
-    demoBusy: "Andere browser neemt over",
 
     /* Login and management. */
     loginButton: "Inloggen met Microsoft",

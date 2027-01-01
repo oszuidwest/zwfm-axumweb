@@ -59,7 +59,7 @@
   </section>
   <section class="card">
     <h2 data-t="logins"></h2>
-    <ol class="logins">
+    <ol>
       {{range .Data.Logins}}
       <li><time datetime="{{.Time.Format $stamp}}"></time><span title="{{.Email}}" translate="no">{{.Name}}</span></li>
       {{end}}

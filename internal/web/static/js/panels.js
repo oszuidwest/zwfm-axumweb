@@ -35,7 +35,6 @@
   function switchButton(parent, cls, [x, y], { store, controls }, n, o, { where, name, on = 2, onColor, offColor }) {
     const size = cls === "big" ? 48 : 32;
     const b = place(el("button", "sw " + cls, parent), x, y, size, size);
-    b.type = "button";
     const text = el("span", "", b);
     const color = { on, off: 0 };
     let state;
@@ -60,7 +59,6 @@
   function encoder(parent, { store, controls }, n, turn, push, where, { minus, cap, plus, upright = "" }) {
     const make = (cls, [x, y], size, text, label) => {
       const b = place(el("button", cls + upright, parent, text), x, y, size, size);
-      b.type = "button";
       b.setAttribute("aria-label", `${label}, ${where}`);
       return b;
     };
@@ -220,7 +218,5 @@
     return root;
   }
 
-  Object.assign(Axum, { plate, place, display });
-  Axum.emptyPanel = emptyPanel;
-  Axum.builders = { fader: faderPanel, monitor: monitorPanel };
+  Object.assign(Axum, { plate, place, display, emptyPanel, builders: { fader: faderPanel, monitor: monitorPanel } });
 }

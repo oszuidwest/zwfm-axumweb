@@ -13,7 +13,7 @@
     asked: false,                              // the user wants to operate
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
-    role: "manage",                            // of the user; the simulator has no login
+    role: "",                                  // of the user
     operator: undefined,                       // who operates, from the list of people
   };
   let chosen = false;                          // the user picked which panels to see
@@ -145,7 +145,6 @@
     if (panels.length && !(chosen && order.length)) order = initialOrder();
     $("toggles").replaceChildren(...panels.map(p => {
       const b = el("button", "", null, p.title);
-      b.type = "button";
       b.dataset.n = p.n;
       b.onclick = () => toggle(p.n);
       return b;
@@ -306,23 +305,6 @@
 
   /* ---------- Start ---------- */
   new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row
-  const query = new URLSearchParams(location.search);
-  let link;
-  if (query.has("demo")) {
-    const count = (name, fallback) => query.has(name) ? Number(query.get(name)) : fallback;
-    link = Axum.sim = new Axum.Simulator(handlers, { unconfigured: (query.get("unconfigured") || "").split(",").map(Number), faders: count("faders", 4), monitors: count("monitors", 1), meters: count("meters", 1), top: count("top", 0) });
-    $("demo").hidden = false;
-    $("demo-show").hidden = count("faders", 4) < 2;
-    $("demo-show").onclick = () => { link.show(); $("demo-show").textContent = t(link.showing ? "demoShowStop" : "demoShow"); };
-    $("demo-drop").onclick = () => { link.drop(5000); $("demo").open = false; };
-    $("demo-rack").onclick = () => { link.rackLoss(5000); $("demo").open = false; };
-    $("demo-busy").onclick = () => { link.takenOver(); $("demo").open = false; };
-  } else {
-    const url = new URL("ws", location.href);
-    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-    url.search = url.hash = "";
-    link = new Axum.WebSocketLink(url.href, handlers);
-  }
-  if (location.protocol === "file:" && !query.has("demo")) notice(t("noServer"));
-  else link.start();
+  const link = new Axum.WebSocketLink(location.origin.replace("http", "ws") + "/ws", handlers);
+  link.start();
 }

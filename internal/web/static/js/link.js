@@ -1,7 +1,5 @@
 "use strict";
-/* Connection to the program that talks to the console. The simulator has the same shape:
-   start(), send(msg) and the callbacks onOpen, onBatch(messages) and onLost.
-   What cannot be sent at once is dropped. There is no queue on purpose. */
+/* Connection to the program that talks to the console. What cannot be sent at once is dropped. There is no queue on purpose. */
 Axum.WebSocketLink = class {
   static CHECK_MS = 1000;
   static SILENCE_MS = 5000;      // the program sends "alive" every 2 seconds
