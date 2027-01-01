@@ -63,7 +63,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - Everybody who is logged in sees the names of the others who have the page open, who operates, and what that person holds.
 - Operating stops after 2 minutes without an operation, and when the browser or the console drops out. It normally takes less than 10 seconds to notice that. Holding a button counts as operating. If the browser stops responding during that, operating stops within 2 seconds.
 - A button that was held is released when operating stops. If the console dropped out, that happens after reconnecting, and only if the button is still on there.
-- `docker compose stop` releases held buttons, if the console can be reached. `docker kill` does not.
+- `docker compose stop` releases held buttons, if the console can be reached and is not just back from a failure. `docker kill` does not.
 
 ## Known limits
 
@@ -74,7 +74,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 - Disabling an account at Microsoft only holds at the next login. Block that person under *Manage* as well.
 - Without internet nobody can log in. Whoever is logged in can go on, if the address of the page still works.
 - If the computer crashes or loses power while a button is held, that button stays on. Press it once, on the desk or on the page, to switch it off.
-- A button can stay on if the network fails as you release it, or if a manager changes the address while the console is away with a button held. Look at the console itself and press the button once if it is still on.
+- A button can stay on if the network fails as you release it. The same goes if the network fails while a button is held and the program stops, or a manager changes the address, before the button is released. Look at the console itself and press the button once if it is still on.
 - If the engine of the console restarts within 4 seconds while a button is held, releasing that button can switch a module on.
 - The console does not know who moves a fader. The browser and the desk can work against each other; the last movement wins.
 - It knows fader and monitor panels with firmware 1 or 2, and meter panels with firmware 8. Other versions are left out.
