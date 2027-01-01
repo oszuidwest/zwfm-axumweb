@@ -13,7 +13,7 @@
   const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
   const oneLine = text => text.replace(/\s+/g, " ").trim();
 
-  const place = (e, x, y, w, h) => { Object.assign(e.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); return e; };
+  const place = (e, x, y, w, h) => { Object.assign(e.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" }); e.style.setProperty("--x", x + w / 2 + "px"); return e; };
 
   /* All texts have the same letter height, as on the console. A word that is too wide gets narrower
      letters, and only when that is not enough smaller ones. */
@@ -65,7 +65,7 @@
       return b;
     };
     controls.stepper(make("step minus", minus, 20, "-", t("encoderDown")), n, turn, -1);
-    controls.button(make("cap", cap, 32, "", t("encoderPush")), n, push);
+    controls.button(make("cap", cap, 32, "", t("encoderPush")), n, push, turn);
     controls.stepper(make("step plus", plus, 20, "+", t("encoderUp")), n, turn, 1);
   }
 
@@ -143,9 +143,11 @@
     sliderRole(fader, t("fader", { strip: number }), true);
     const track = el("div", "track", fader);
     const carriage = el("div", "carriage", track);
-    el("div", "fader-cap", carriage);
+    const cap = el("div", "fader-cap", carriage);
+    cap.style.setProperty("--x", x + 103.8 + "px");        // left of the middle of what can be touched
     controls.slider(fader, n, FBP.fader(s), {
       touch: FBP.touch(s),
+      cap,
       travel: () => track.getBoundingClientRect().height,
       paint: v => { carriage.style.transform = `translateY(${-(v ?? 0) / 1023 * 100}%)`; },
       describe: v => Axum.formatDb(Axum.positionToDb(v, panel.top)),

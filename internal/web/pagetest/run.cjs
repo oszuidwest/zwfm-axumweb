@@ -386,7 +386,7 @@ const parts = {
       check(`refusal ${code}: its own sentence`, words.test(await p.innerText("#ask-error")), await p.innerText("#ask-error"));
       if (code !== "brand-new") await ask();
     }
-    reply = msg => msg.takeover ? [status({ operating: true })] : [notice("busy")];
+    reply = msg => msg.takeover ? [status({ operating: true })] : [status({ busy: true }), notice("busy")];
     await ask();
     check("refusal busy: offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy") && await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     await p.click("#ask-ok"); await p.waitForTimeout(80);
@@ -491,6 +491,97 @@ const parts = {
     check("no errors", !p.errors.length, p.errors);
   },
 
+  async "Who else is there"(check) {
+    const person = (name, operating = false, you = false) => ({ name, operating, you });
+    const people = (...v) => ({ t: "people", v });
+    const touch = (o, n = 1, v = "Eva") => ({ t: "touch", n, o, v });
+    const tom = person("Tom", false, true), long = "Alexandra van der Example-Jansen";
+    const MONITOR = { n: 2, kind: "monitor", title: "Monitor", configured: true };
+    const mock = new Mock([me({ name: tom.name, role: "operate" }), people(tom), { t: "panels", v: [FADERS, MONITOR] }, label(1048, "PFL"), status(), set(1104, 700), set(1081, 500, 2)]);
+    const p = await open("", { mock, clock: true });
+    const send = async (...list) => { mock.send(...list); await p.waitForTimeout(80); };
+    const tags = () => p.evaluate(() => [...document.querySelectorAll("[data-by]")].map(e => [e.getAttribute("aria-label") || e.className, e.dataset.by]));
+    const eva = person("Eva", true), lisa = person("Lisa <b>");
+    check("alone: no list", !await p.isVisible("#people summary") && await p.innerText("#status-sub") === "View only", await p.innerText("#status-sub"));
+    await send(people(eva, lisa, tom), status({ busy: true }));
+    check("three people, and who operates", await p.innerText("#people summary") === "3 people" && await p.innerText("#status-sub") === "Eva is operating", await p.innerText("#status-sub"));
+    await p.click("#people summary");
+    check("the list says who does what", same((await p.innerText("#people-list")).split("\n").filter(Boolean), ["Eva", "operating", "Lisa <b>", "watching", "Tom", "you"]), await p.innerText("#people-list"));
+    await p.shot("people-1440");
+    await send(people(eva, tom));
+    check("somebody leaves while the list is open", await p.isVisible("#people-list") && await p.locator("#people-list li").count() === 2);
+    await send(people(tom), status()); await send(people(eva, tom), status({ busy: true }));
+    check("the list stays closed when someone returns", await p.isHidden("#people-list"));
+
+    const FADER = "fader-cap", PFL = "PFL, strip 1";
+    await send(touch(1108), set(1104, 600));
+    check("a held fader has the name on its knob", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.clock.runFor(500); await send(touch(1108));
+    await p.clock.runFor(600);                  // past the first touch, within a second of the repeat
+    check("the repeat keeps the name on the fader", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.shot("touch-1440");
+    await p.clock.runFor(500);
+    check("and it goes a second after the repeat", same(await tags(), []), await tags());
+    await send(touch(1048), touch(1032), touch(1024, 9));
+    check("a tap and a turn show for a moment, an unknown panel is no problem", same(await tags(), [["Press encoder, strip 1", "Eva"], [PFL, "Eva"]]), await tags());
+    await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048));
+    check("the panels are drawn again: the name is there", (await tags()).length === 1, await tags());
+    await send(people(person("Eva"), person("Lisa", true), tom), touch(1048, 1, "Lisa"));
+    check("somebody else takes over and presses the same button: the new name", same((await tags()).map(q => q[1]), ["Lisa"]), await tags());
+    await send(people(person("Eva"), tom), touch(1048), status());
+    check("a tap just before operating ends: the bar names nobody, the button does", await p.innerText("#status-sub") === "View only" && same((await tags()).map(q => q[1]), ["Eva"]), await tags());
+    await p.clock.runFor(1100);
+    check("and the name goes", same(await tags(), []), await tags());
+
+    await send(people(eva, tom), status({ busy: true }));
+    await p.click("#mode");
+    check("the question says who operates", /^Eva is operating now/.test(await p.innerText("#ask-busy")), await p.innerText("#ask-busy"));
+    await send(people(person("Eva"), person("Lisa", true), tom));
+    check("somebody else takes over meanwhile: the question and the bar follow", /^Lisa/.test(await p.innerText("#ask-busy")) && await p.innerText("#status-sub") === "Lisa is operating", await p.innerText("#ask-busy"));
+    mock.answer = () => [people(person("Eva"), person("Lisa"), { ...tom, operating: true }), status({ operating: true })];
+    await p.click("#ask-ok"); await p.waitForTimeout(80);
+    check("operating yourself", await p.innerText("#status-sub") === "You are operating the console", await p.innerText("#status-sub"));
+    await send(people(eva, tom), status({ busy: true }), notice("taken-over"));
+    check("the notice says who took over", /^Eva has taken over/.test(await p.innerText("#notice-text")), await p.innerText("#notice-text"));
+    await send(people(person("Eva"), { ...tom, operating: true }), status({ busy: true }));
+    check("yourself in another browser: not your own name", await p.innerText("#status-sub") === "Another browser is operating", await p.innerText("#status-sub"));
+
+    await send(people(person(long, true), lisa, tom), status({ busy: true }), set(1104, 700), set(1081, 500, 2), touch(1108, 1, long), touch(1081, 2, long));
+    check("a fader and a knob at the same time", same((await tags()).map(q => q[1]), [long, long]), await tags());
+    await send(touch(1108, 1, long), touch(1081, 2, long), touch(1040, 1, long), touch(1055, 1, long));
+    const cut = await p.evaluate(() => [...document.querySelectorAll("[data-by]")].filter(e => {
+      const own = e.getBoundingClientRect(), plate = e.closest(".plate").getBoundingClientRect(), tag = getComputedStyle(e, "::before");
+      const scale = plate.width / e.closest(".plate").offsetWidth, half = parseFloat(tag.width) * scale / 2;
+      const middle = own.left + own.width / 2 + (new DOMMatrix(tag.transform).m41 + parseFloat(tag.width) / 2) * scale;
+      return half < 20 || middle - half < plate.left - 1 || middle + half > plate.right + 1;
+    }).map(e => [e.getAttribute("aria-label") || e.className, getComputedStyle(e, "::before").width, getComputedStyle(e, "::before").transform, e.style.getPropertyValue("--x")]));
+    check("the names stay within their panel, also at its edges", (await tags()).length === 4 && !cut.length, [cut, await tags()]);
+    await send(me(), people(person(long, true), person("Lisa"), person("Robin van den Example", false, true)));
+    for (const width of [1024, 600, 430, 390, 360]) {
+      await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
+      if (!await p.isVisible("#people-list")) await p.click("#people summary");
+      const list = await p.locator("#people-list").boundingBox();
+      check(`a long name at ${width}: the list and the page fit`, list.x >= 0 && list.x + list.width <= width && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), list);
+      await p.shot("people-" + width);
+    }
+    await mock.sockets.at(-1).close(); await p.waitForTimeout(100);
+    check("connection lost: no list", await p.isHidden("#people"));
+    check("no errors", !p.errors.length, p.errors);
+    await p.context().close();
+
+    const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
+    const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
+    const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
+    const q = await open("#toon=1,2,3,4,5,6", { mock: busy, viewport: { width: 1366, height: 768 } });
+    await q.operate();
+    const places = () => q.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) button, #toggles button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
+    const alone = await places();
+    busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
+    const together = await places();
+    busy.send(people(operating)); await q.waitForTimeout(150);
+    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone && !q.errors.length, q.errors);
+  },
+
   async "Management page"(check) {
     const p = await open("manage", { base: program.address, locale: "nl-NL" });
     const posts = [];
@@ -549,6 +640,8 @@ const parts = {
     check("nothing to tell: the same release, or none at all", same(await notice("v1.1.0", "v1.1.0"), []) && same(await notice("v1.1.0"), []) && asked === 3, asked);
     check("a trial version and a build of a developer do not ask", same(await notice("v1.2.0-beta.1", "v1.1.0"), []) && same(await notice("dev", "v1.1.0"), []) && asked === 3, asked);
     await p.unroute("**/manage");
+    await p.goto(program.address + "manage"); await p.evaluate(() => document.querySelectorAll(".manage ul li + li").forEach(e => e.remove()));
+    check("a list with one person shows", await p.locator(".manage ul li").isVisible());
 
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));

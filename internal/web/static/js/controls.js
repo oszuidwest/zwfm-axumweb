@@ -5,6 +5,7 @@ Axum.Controls = class {
   static SETTLE_MS = 300;        // after letting go: wait for the last echo of the console
   static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
   static SEND_MS = 50;           // a fader sends at most 20 times per second
+  static TOUCH_MS = 1000;        // how long the name of somebody else stays
   static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
 
   /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
@@ -12,12 +13,27 @@ Axum.Controls = class {
     Object.assign(this, { store, emit, mayOperate, refused });
     this.holds = new Map();
     this.pressed = new Map();                  // held buttons and touched faders: these count as operating
+    this.marks = new Map();                    // "n:o" -> where to show that somebody else uses this
     setInterval(() => { for (const [n, o] of [...this.pressed.values()]) this.emit(n, o, 1); }, Axum.Controls.REPEAT_MS);
     const all = () => this.releaseAll();
     window.addEventListener("blur", all);
     window.addEventListener("pagehide", all);
     document.addEventListener("visibilitychange", () => { if (document.hidden) all(); });
     document.addEventListener("freeze", all);
+  }
+
+  /* Shows on el when somebody else uses one of these objects, see touch. */
+  mark(el, n, ...objects) {
+    const mark = { el, timer: 0 };
+    for (const o of objects) if (o) this.marks.set(n + ":" + o, mark);
+  }
+  /* Somebody else uses a control. What is held comes again every REPEAT_MS, so the name stays. */
+  touch(n, o, name) {
+    const mark = this.marks.get(n + ":" + o);
+    if (!mark) return;
+    mark.el.dataset.by = name;
+    clearTimeout(mark.timer);
+    mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
   }
 
   hold(id, end) {
@@ -55,9 +71,10 @@ Axum.Controls = class {
     for (const type of ["contextmenu", "dragstart"]) el.addEventListener(type, event => event.preventDefault());
   }
 
-  /* Button: 1 when pressed, 0 when released. */
-  button(el, n, o) {
+  /* Button: 1 when pressed, 0 when released. turn is the encoder that it belongs to. */
+  button(el, n, o, turn) {
     const id = n + ":" + o;
+    this.mark(el, n, o, turn);
     const press = () => {
       if (!this.hold(id, () => { this.pressed.delete(id); el.classList.remove("down"); this.emit(n, o, 0); })) return false;
       this.pressed.set(id, [n, o]);
@@ -99,8 +116,9 @@ Axum.Controls = class {
   /* Fader or knob, 0-1023. Dragging is relative: a touch alone changes nothing.
      While someone holds it, an incoming value does not move it. If the console does not
      confirm a movement, for example because the user level forbids it, it goes back. */
-  slider(el, n, o, { touch, travel, paint, describe }) {
+  slider(el, n, o, { touch, cap = el, travel, paint, describe }) {
     const id = n + ":" + o;
+    this.mark(cap, n, touch ?? o);
     let position, confirmed, held = false, settling = 0, newer = null, unconfirmed = false;
     let from = null, wanted = null, timer = 0, sentAt = 0;
 

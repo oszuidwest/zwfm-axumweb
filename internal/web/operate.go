@@ -3,9 +3,13 @@
 package web
 
 import (
+	"cmp"
 	"context"
+	"maps"
+	"slices"
 	"time"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
@@ -32,6 +36,7 @@ func (s *Server) join(c *client) bool {
 	s.clients[c] = struct{}{}
 	c.busy = s.operator != nil
 	c.follow(s.source)
+	s.tellPeople()
 	return true
 }
 
@@ -42,6 +47,26 @@ func (s *Server) leave(c *client) {
 	c.unsubscribe()
 	if s.operator == c {
 		s.setOperator(nil, "")
+	}
+	s.tellPeople()
+}
+
+// tellPeople tells every browser who has the page open. A person with more than one
+// browser is in the list once. s.mu is held.
+func (s *Server) tellPeople() {
+	users := map[string]access.User{}
+	for c := range s.clients {
+		users[c.user.ID] = c.user
+	}
+	list := slices.SortedFunc(maps.Values(users), func(a, b access.User) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	})
+	for c := range s.clients {
+		people := make([]visitor, len(list))
+		for i, u := range list {
+			people[i] = visitor{u.Name, s.operator != nil && s.operator.user.ID == u.ID, u.ID == c.user.ID}
+		}
+		c.setPeople(people)
 	}
 }
 
@@ -96,6 +121,7 @@ func (s *Server) setOperator(next *client, notice string) {
 		next.idle = time.AfterFunc(s.idleAfter, func() { s.expire(next) })
 		s.log.Info("operating started", "browser", next.addr)
 	}
+	s.tellPeople() // first, because the page puts the name in the notice
 	for c := range s.clients {
 		text := ""
 		if c == old {
@@ -117,6 +143,8 @@ func (s *Server) recheck(c *client) bool {
 	}
 	if ok {
 		c.setMe(s.who(user))
+		c.user = user
+		s.tellPeople()
 	}
 	return ok
 }
@@ -175,7 +203,14 @@ func (s *Server) sensor(c *client, m request) {
 	}
 	c.last = time.Now()
 	c.idle.Reset(s.idleAfter)
-	if k := (key{m.N, m.O}); isButton(kind, m.O) {
+	k := key{m.N, m.O}
+	for other := range s.clients {
+		// A fader shows by its touch; more messages would delay its movements.
+		if other != c && (kind != "fader" || m.O < 1104 || m.O > 1107) {
+			other.setTouch(k, c.user.Name)
+		}
+	}
+	if isButton(kind, m.O) {
 		_, held := c.pressed[k]
 		if value == 0 {
 			delete(c.pressed, k)
