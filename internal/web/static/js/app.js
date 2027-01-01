@@ -154,7 +154,8 @@
     const byHeight = (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT;
     const fit = Math.min(byWidth, byHeight);
     const scrolls = document.body.classList.toggle("scrolls", fit < SMALL);
-    $("panels").style.setProperty("--scale", (scrolls ? Math.max(SMALL, byHeight) : fit).toFixed(4));
+    const main = $("panels").parentElement, scrollbar = (main.offsetHeight - main.clientHeight) / HEIGHT;
+    $("panels").style.setProperty("--scale", (scrolls ? Math.max(SMALL, byHeight - scrollbar) : fit).toFixed(4));
   }
   window.addEventListener("resize", layout);
 

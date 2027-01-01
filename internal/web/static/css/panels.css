@@ -41,9 +41,8 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; overflow-x: auto; 
 .art .word.small { font-size: 7px; }
 .art .name text { font-size: 56px; }
 
-/* While operating, a finger on a control only swipes if the console does not fit. On a fader only sideways. */
-[data-mode="operate"].scrolls .panel :is(.fader, .dial) { touch-action: pan-x; }
-[data-mode="operate"]:not(.scrolls) .panel :is(button, .fader, .dial) { touch-action: none; }
+/* While operating, a finger that starts on a fader only swipes sideways. What is in use does not swipe, see controls.js. */
+[data-mode="operate"] .panel :is(.fader, .dial) { touch-action: pan-x; }
 
 /* Buttons. ::after makes the area that reacts larger than the button, up to halfway the next one. */
 .panel button { padding: 0; }

@@ -270,6 +270,10 @@ const parts = {
     await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(50);
     check("the whole console fits: a finger presses at once", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
     await touch("touchEnd", []);
+    await p.addStyleTag({ content: "main::-webkit-scrollbar { height: 15px; }" });
+    await p.setViewportSize({ width: 1000, height: 768 }); await p.waitForTimeout(100);
+    const room = await p.evaluate(() => { const main = document.querySelector("main"); return [main.offsetHeight - main.clientHeight, document.documentElement.scrollHeight]; });
+    check("a scrollbar that takes room: the page does not scroll down", same(room, [15, 768]), room);
   },
 
   async "Swiping on a phone"(check) {
@@ -339,8 +343,9 @@ const parts = {
 
     await p.setViewportSize({ width: 1366, height: 1024 });
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 }); await p.waitForTimeout(100); await p.clear();
-    for (const selector of [COUGH, ".fader"]) await swipe(selector, 60, -5);
-    check("the console fits but is zoomed in: a swipe operates nothing", !(await p.sent()).length && !await p.evaluate(() => document.body.classList.contains("scrolls")), await p.sent());
+    const pan = () => p.evaluate(() => visualViewport.offsetLeft), panned = [await pan()];
+    for (const selector of [COUGH, ".fader >> nth=3"]) { await swipe(selector, -60, -5); panned.push(await pan()); }
+    check("the console fits but is zoomed in: a swipe moves the page and operates nothing", !(await p.sent()).length && panned[0] < panned[1] && panned[1] < panned[2], [await p.sent(), panned]);
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
 
     await p.setViewportSize({ width: 844, height: 390 });
@@ -760,7 +765,7 @@ const last = {
   const began = Date.now();
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   program = await startProgram();
-  browser = await chromium.launch();
+  browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 
   let passed = 0, failed = 0;
   const run = async ([name, part]) => {
