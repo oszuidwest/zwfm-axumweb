@@ -152,11 +152,11 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 @media (max-width: 599px) {
   #title { display: none; }
   /* On a phone the bar is one row at the bottom, near the thumb: iOS blurs the top edge of a page on the home screen.
-     While operating its height stays the same, and the people come before the switch, so nothing moves under the hand. */
+     While connected its height stays the same, and the people come before the switch, so nothing moves under the hand. */
   #bar { order: 1; flex-wrap: nowrap; gap: 8px; min-height: 0; padding-block: 4px max(4px, env(safe-area-inset-bottom) - 12px); border-width: 2px 0 0; }
   .status { margin: 0 auto 0 0; text-align: left; font-size: 12px; line-height: 15px; }
   .status, .people { order: -1; }
-  [data-mode="operate"] .status strong { display: none; }
+  [data-conn="ok"] .status strong { display: none; }
   .mode { width: 152px; height: 36px; padding: 0 10px; gap: 8px; }
   .bar summary { width: 36px; height: 36px; padding: 0; gap: 0; justify-content: center; border-radius: 18px; font-size: 0; }
   .bar summary::after { content: attr(data-short); font-size: 13px; font-weight: 500; }

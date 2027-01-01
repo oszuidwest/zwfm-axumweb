@@ -144,7 +144,7 @@
       if (p.kind === "fader") strips += 4;
       return root;
     }));
-    layout();
+    requestAnimationFrame(layout);             // after the other messages: they can change the height of the bar
   }
 
   /* ---------- Size of the panels ---------- */
