@@ -72,9 +72,10 @@
     const stereo = ({ x, y, h }, i) => {
       const at = percent => (y + 84 + h * (1 - percent / 100)).toFixed(1), phase = y + h + 114;
       const slots = [x - 28, x + 28].map(cx => `<rect x="${cx - 7}" y="${y + 78}" width="14" height="${h + 12}" rx="7" fill="#0b0b0c"/>`).join("");
-      const marks = Axum.METER.scale.map(([, percent]) => `M${x - 18} ${at(percent)}h7M${x + 11} ${at(percent)}h7`).join("");
+      const marks = [...Axum.METER.scale.map(([, percent]) => percent), 88, 91, 94, 97].map(percent => `M${x - 18} ${at(percent)}h7M${x + 11} ${at(percent)}h7`).join("");
+      const red = `<path d="M${x - 14.5} ${at(85)}V${at(100)}M${x + 14.5} ${at(85)}V${at(100)}" stroke="#e01f17" stroke-width="7"/>`;   // 0 to +5, every dB a line
       const numbers = Axum.METER.scale.map(([db, percent]) => `<text class="number" x="${x}" y="${+at(percent) + 3.6}">${db > 0 ? "+" + db : percent ? -db : "∞"}</text>`).join("");
-      return display(x - 42.8, y + 10) + slots + `<path d="${marks}" stroke="#1c2033" stroke-width="1.2"/>${numbers}`
+      return display(x - 42.8, y + 10) + slots + red + `<path d="${marks}" stroke="#1c2033" stroke-width="1.2"/>${numbers}`
         + (i > 1 ? "" : `<rect x="${x - 37}" y="${phase}" width="74" height="8" rx="4" fill="#0b0b0c"/><path d="M${x - 33} ${phase - 6}v4M${x} ${phase - 6}v4M${x + 33} ${phase - 6}v4" stroke="#1c2033" stroke-width="1.2"/>
         <text class="number" x="${x - 33}" y="${phase - 8}">−</text><text class="number" x="${x}" y="${phase - 8}">0</text><text class="number" x="${x + 33}" y="${phase - 8}">+</text>`);
     };
