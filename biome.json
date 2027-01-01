@@ -2,7 +2,7 @@
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "files": { "includes": ["internal/web/static/**", "internal/web/pagetest/**"] },
   "formatter": { "enabled": false },
-  "javascript": { "globals": ["Axum", "inject", "steps"] },
+  "javascript": { "globals": ["Axum"] },
   "linter": {
     "rules": {
       "a11y": { "useAnchorContent": "off", "useHeadingContent": "off" },

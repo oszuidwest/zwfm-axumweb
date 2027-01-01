@@ -165,9 +165,9 @@ const parts = {
     await p.waitForTimeout(1200);
     check("a fader the console does not follow goes back", moved !== was && await p.fader(0) === was, [was, moved, await p.fader(0)]);
 
-    await p.evaluate(() => { window.steps = 0; Axum.sim.send = msg => { if (msg.t === "sensor") steps++; return false; }; });
+    await p.evaluate(() => { window.steps = 0; Axum.sim.send = msg => { if (msg.t === "sensor") window.steps++; return false; }; });
     await p.press(ENCODER_UP); await p.waitForTimeout(900);
-    check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => steps) === 1, await p.evaluate(() => steps));
+    check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => window.steps) === 1, await p.evaluate(() => window.steps));
     await p.mouse.up();
   },
 
@@ -196,7 +196,7 @@ const parts = {
     await p.mouse.move(x, y + 60, { steps: 12 }); await p.waitForTimeout(80);
     const seen = await p.evaluate(() => seen);
     check("dragging keeps following the finger", seen.length > 3 && seen.every((v, i) => !i || v > seen[i - 1]) && Math.abs(seen.at(-1) - mine - 40 * perPixel) < 3, seen);
-    await p.evaluate(() => { clearInterval(inject); Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
+    await p.evaluate(() => { clearInterval(window.inject); Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
     await p.mouse.up(); await p.waitForTimeout(500);
     check("after letting go: last position of the console (300)", await p.fader(0) === 300, await p.fader(0));
     check("touch ends with 0", same((await p.sent()).at(-1), [1, 1108, 0]), (await p.sent()).at(-1));
