@@ -101,6 +101,7 @@
        whoever operates when somebody else comes or goes. */
     if (list.length < 2) $("people").open = false;
     $("people-count").textContent = t("people", { count: list.length });
+    $("people-count").parentElement.dataset.short = list.length;   // on a phone
     $("people-list").replaceChildren(...list.map(p => {
       const line = el("li", p.operating ? "operated" : "");
       el("i", "", line).ariaHidden = "true";
@@ -117,7 +118,9 @@
   function onMe(me) {
     state.role = me.role;
     $("me").hidden = false;
-    $("me").querySelector("summary").textContent = me.name;
+    const summary = $("me").querySelector("summary"), words = me.name.split(" ");
+    summary.textContent = me.name;
+    summary.dataset.short = words[0].charAt(0) + (words.length > 1 ? words.at(-1).charAt(0) : "");
     $("to-manage").hidden = me.role !== "manage";
     if (me.role !== "manage") new BroadcastChannel("axumweb").postMessage("no manager");   // closes a management page in another tab
     $("logout").hidden = me.demo;
