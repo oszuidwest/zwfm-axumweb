@@ -231,8 +231,10 @@ const parts = {
   },
 
   async "Two minutes without use"(check) {
-    const p = await open("?demo", { clock: true });
+    const p = await open("?demo", { clock: true, viewport: { width: 320, height: 740 } });
     await p.clock.runFor(1000); await p.click("#mode"); await p.click("#ask-ok"); await p.clock.runFor(300);
+    await p.evaluate(list => list.forEach(m => Axum.sim.push(m)), [me({ role: "operate" }), { t: "people", v: [{ name: "Lisa" }, { name: "Robin", operating: true, you: true }] }]);
+    const bar = await p.locator("#bar").boundingBox();
     for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
       await p.press(selector);
       await p.clock.runFor(180000);
@@ -240,7 +242,8 @@ const parts = {
       await p.mouse.up(); await p.clock.runFor(500);
     }
     await p.clock.runFor(95000);
-    check("warns beforehand", /stops in \d+ s/.test(await p.innerText("#status-sub")), await p.innerText("#status-sub"));
+    const warning = await p.innerText("#status-sub"), whole = await p.evaluate(() => { const e = document.querySelector("#status-sub"); return e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth; });
+    check("warns beforehand, and on the smallest phone the whole text fits and the bar stays one row at the bottom", /^Off in \d+ s$/.test(warning) && whole && bar.height === 46 && bar.y + bar.height === 740 && same(await p.locator("#bar").boundingBox(), bar), warning);
     await p.clock.runFor(27000);
     check("stops after 2 minutes with a message", await p.mode() === "view/ok" && /nothing was used for 2 minutes/.test(await p.innerText("#notice")), [await p.mode(), await p.innerText("#notice")]);
   },
@@ -620,7 +623,7 @@ const parts = {
       await p.setViewportSize({ width, height: 844 }); await p.waitForTimeout(150);
       if (!await p.isVisible("#people-list")) await p.click("#people summary");
       const list = await p.locator("#people-list").boundingBox();
-      check(`a long name at ${width}: the list and the page fit`, list.x >= 0 && list.x + list.width <= width && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), list);
+      check(`a long name at ${width}: the list and the page fit`, list.x >= 0 && list.x + list.width <= width && list.y >= 0 && list.y + list.height <= 844 && await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), list);
       await p.shot("people-" + width);
     }
     await mock.sockets.at(-1).close(); await p.waitForTimeout(100);
@@ -629,15 +632,24 @@ const parts = {
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
     const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
-    const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
-    const q = await open("", { mock: busy, viewport: { width: 1366, height: 768 } });
+    const busy = new Mock([], () => [people(operating), status({ operating: true })]);
+    const q = await open("", { mock: busy, viewport: { width: 320, height: 740 } });
+    busy.send(robin, people(watching), { t: "panels", v: list }, status()); await q.waitForTimeout(150);
+    const room = () => q.evaluate(() => [document.querySelector("main").clientHeight - 16, document.querySelector(".panel").getBoundingClientRect().height].map(Math.round));
+    const first = await room();
+    busy.send(people(person(long, true), watching), status({ busy: true })); await q.waitForTimeout(150);
+    const second = await room();
+    check("320 x 740: the panels have the full height at once, and keep it when somebody else operates", first[0] === first[1] && same(second, first), [first, second]);
     await q.operate();
     const places = () => q.evaluate(() => [...document.querySelectorAll(".panel button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
-    const alone = await places();
-    busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
-    const together = await places();
-    busy.send(people(operating)); await q.waitForTimeout(150);
-    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel").count() === list.length && together === alone && await places() === alone);
+    for (const [width, height] of [[1366, 768], [360, 740]]) {
+      await q.setViewportSize({ width, height }); await q.waitForTimeout(150);
+      const alone = await places();
+      busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
+      const together = await places();
+      busy.send(people(operating)); await q.waitForTimeout(150);
+      check(`${width} x ${height}, somebody comes and goes while you operate: every button stays where it is`, await q.locator(".panel").count() === list.length && together === alone && await places() === alone);
+    }
   },
 
   async "Management page"(check) {
