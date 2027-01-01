@@ -10,9 +10,10 @@ Axum.Controls = class {
   static SWIPE_PX = 8;           // and one that moves this far does
   static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
 
-  /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
-  constructor({ store, emit, mayOperate, refused }) {
-    Object.assign(this, { store, emit, mayOperate, refused });
+  /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, maySwipe() whether the page
+     can scroll, refused() reports a refused touch */
+  constructor({ store, emit, mayOperate, maySwipe, refused }) {
+    Object.assign(this, { store, emit, mayOperate, maySwipe, refused });
     this.holds = new Map();
     this.pressed = new Map();                  // held buttons and touched faders: these count as operating
     this.marks = new Map();                    // "n:o" -> where to show that somebody else uses this
@@ -73,10 +74,10 @@ Axum.Controls = class {
     el.addEventListener("pointerdown", event => {
       refused = !this.mayOperate();
       if (refused || event.button !== 0 || event.ctrlKey || pointer !== null) return;
-      if (event.pointerType === "touch" && (document.body.classList.contains("scrolls") || visualViewport.scale > 1)) {
-        if (!this.hold(id, () => { clearTimeout(timer); from = null; })) return;
+      if (event.pointerType === "touch" && this.maySwipe()) {
+        if (!this.hold(id, () => { from = null; })) return;
         from = event;
-        const timer = move ? 0 : setTimeout(start, Axum.Controls.SWIPE_MS);
+        if (!move) setTimeout(() => { if (from === event) start(); }, Axum.Controls.SWIPE_MS);
       } else if (!begin(event)) return;
       pointer = event.pointerId;
       try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }

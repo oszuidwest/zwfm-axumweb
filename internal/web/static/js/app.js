@@ -2,6 +2,7 @@
 {
   const { el, t } = Axum;
   const $ = id => document.getElementById(id);
+  const main = $("panels").parentElement;
   const IDLE_MS = 120000;                      // the program ends operating after 2 minutes without use
   const WARN_MS = 30000;
 
@@ -24,6 +25,7 @@
   const controls = new Axum.Controls({
     store,
     mayOperate: operating,
+    maySwipe: () => visualViewport.scale > 1 || main.scrollWidth > main.clientWidth || main.scrollHeight > main.clientHeight,
     emit(n, o, v) {
       if (!operating() || !link.send({ t: "sensor", n, o, v })) return false;
       state.lastSensor = Date.now();
@@ -150,14 +152,11 @@
 
   function layout() {
     const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
-    const byWidth = (window.innerWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
-    const byHeight = (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT;
-    const fit = Math.min(byWidth, byHeight);
-    const scrolls = document.body.classList.toggle("scrolls", fit < SMALL);
-    const main = $("panels").parentElement, scrollbar = (main.offsetHeight - main.clientHeight) / HEIGHT;
-    $("panels").style.setProperty("--scale", (scrolls ? Math.max(SMALL, byHeight - scrollbar) : fit).toFixed(4));
+    const byWidth = (main.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
+    const byHeight = (main.clientHeight - 2 * EDGE) / HEIGHT;
+    $("panels").style.setProperty("--scale", Math.max(SMALL, byWidth < SMALL ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
   }
-  window.addEventListener("resize", layout);
+  new ResizeObserver(layout).observe(main);    // the window, another row in the bar or a scrollbar
 
   /* ---------- Operating on and off ---------- */
   const dialog = $("ask");
@@ -247,7 +246,6 @@
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
 
   /* ---------- Start ---------- */
-  new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row
   const link = new Axum.WebSocketLink(location.origin.replace("http", "ws") + "/ws", handlers);
   link.start();
 }

@@ -272,10 +272,10 @@ const parts = {
     await touch("touchEnd", []);
     await p.addStyleTag({ content: "::-webkit-scrollbar { width: 15px; height: 15px; }" });
     await p.setViewportSize({ width: 1265, height: 768 }); await p.waitForTimeout(100);
-    check("a smaller window in which the console still fits: no swiping", await p.evaluate(() => { const main = document.querySelector("main"); return main.scrollWidth <= main.clientWidth && !document.body.classList.contains("scrolls"); }));
+    check("a smaller window in which the console still fits: no swiping", await p.evaluate(() => { const main = document.querySelector("main"); return main.scrollWidth <= main.clientWidth; }));
     await p.setViewportSize({ width: 1000, height: 768 }); await p.waitForTimeout(100);
-    const room = await p.evaluate(() => { const main = document.querySelector("main"); return [main.offsetHeight - main.clientHeight, document.documentElement.scrollHeight]; });
-    check("a scrollbar that takes room: the page does not scroll down", same(room, [15, 768]), room);
+    const room = await p.evaluate(() => { const main = document.querySelector("main"); return [main.offsetHeight - main.clientHeight, main.scrollHeight - main.clientHeight]; });
+    check("a scrollbar that takes room: the page does not scroll down", same(room, [15, 0]), room);
   },
 
   async "Swiping on a phone"(check) {
@@ -288,6 +288,7 @@ const parts = {
       await p.waitForTimeout(100);
     };
     const back = () => p.evaluate(() => { document.querySelector("main").scrollLeft = 0; });
+    const drag = async (points, ms = 20) => { for (let i = 1; i <= 6; i++) { await touch("touchMove", points(i)); await p.waitForTimeout(ms); } };
     const ON = 'button[aria-label="On, strip 4"]', FADER = ".fader >> nth=3";
     for (const selector of [ON, FADER]) {
       await back(); await swipe(selector, -150);
@@ -306,8 +307,7 @@ const parts = {
     const was = await p.fader(3), [fx, fy] = await p.at(FADER);
     await touch("touchStart", [[fx, fy]]); await touch("touchMove", [[fx + 5, fy + 30]]); await p.waitForTimeout(40);
     const moved = await p.fader(3);
-    for (let i = 1; i <= 6; i++) await touch("touchMove", [[fx - 15 * i, fy + 30]]);
-    await p.waitForTimeout(40);
+    await drag(i => [[fx - 15 * i, fy + 30]]);
     check("a fader follows from the first movement, and then the page does not scroll", moved < was && await p.fader(3) === moved && await left() === 0, [was, moved, await p.fader(3), await left()]);
     await touch("touchEnd", []);
     await p.clear(); await p.touchscreen.tap(...await p.at(COUGH));
@@ -315,18 +315,16 @@ const parts = {
     await p.clear();
     const [x, y] = await p.at(COUGH);
     await touch("touchStart", [[x, y]]); await p.waitForTimeout(400);
-    for (let i = 1; i <= 6; i++) await touch("touchMove", [[x + 8 * i, y]]);
-    await p.waitForTimeout(40);
+    await drag(i => [[x + 8 * i, y]]);
     check("a held button stays pressed when the finger drifts", same(await p.sent(), [[1, 1060, 1]]) && await left() === 0, [await p.sent(), await left()]);
     const [x2, y2] = await p.at(ON);
     await touch("touchStart", [[x, y], [x2, y2]]);
-    for (let i = 1; i <= 6; i++) await touch("touchMove", [[x, y], [x2 - 15 * i, y2]]);
-    await p.waitForTimeout(40);
+    await drag(i => [[x, y], [x2 - 15 * i, y2]]);
     check("and when another finger swipes", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
     await touch("touchEnd", []); await p.waitForTimeout(40);
     check("the finger lets go: released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
     await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(100); await touch("touchStart", [[x, y], [x2, y2]]);
-    for (let i = 1; i <= 6; i++) { await touch("touchMove", [[x, y], [x2 - 15 * i, y2]]); await p.waitForTimeout(60); }
+    await drag(i => [[x, y], [x2 - 15 * i, y2]], 60);
     check("another finger swipes before the button is pressed: it still stays pressed", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
     await touch("touchEnd", []);
     await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(200);
@@ -353,7 +351,8 @@ const parts = {
     await p.setViewportSize({ width: 844, height: 390 });
     await p.goto(program.address + "?demo&faders=2"); await p.waitForTimeout(800); await p.operate(); await p.clear();
     await swipe(COUGH, 0, -150);
-    check("a small console on a low screen: a swipe down the page presses nothing", await p.evaluate(() => scrollY) > 100 && !(await p.sent()).length, [await p.evaluate(() => scrollY), await p.sent()]);
+    check("a small console on a low screen: a swipe down the page presses nothing", await p.evaluate(() => document.querySelector("main").scrollTop) > 100 && !(await p.sent()).length, await p.sent());
+    check("and the bar stays in view", await p.evaluate(() => document.getElementById("bar").getBoundingClientRect().top) === 0);
   },
 
   async "WebSocket"(check) {
@@ -734,9 +733,8 @@ const parts = {
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height, size);
         await p.shot(width + query.replace(/[&=]/g, "-"));
-        const end = await p.evaluate(() => { const main = document.querySelector("main"); main.scrollLeft = 1e5; return main.scrollLeft; });
-        const right = await p.evaluate(() => [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right);
-        check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, right <= width && (end > 0) === await p.evaluate(() => document.body.classList.contains("scrolls")), [right, end]);
+        const right = await p.evaluate(() => { document.querySelector("main").scrollLeft = 1e5; return [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right; });
+        check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, right <= width, right);
         await p.waitForTimeout(50);                // meters are only drawn on screen
         const times = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
