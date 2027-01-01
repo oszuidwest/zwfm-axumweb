@@ -3,13 +3,14 @@
    Places and sizes are in the coordinates of the drawing in art.js; the page scales a panel as a whole. */
 {
   const { FBP, CRM, t } = Axum;
-  const el = Axum.el = (tag, cls, parent, text) => {
+  const el = (tag, cls, parent, text) => {
     const e = document.createElement(tag);
     if (cls) e.className = cls;
     if (text !== undefined) e.textContent = text;
     parent?.append(e);
     return e;
   };
+  Axum.el = el;
   const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
   const oneLine = text => text.replace(/\s+/g, " ").trim();
 
@@ -56,7 +57,7 @@
   }
 
   /* The knob itself is in the drawing; here are the places to press. */
-  function encoder(parent, { store, controls }, n, turn, push, where, { minus, cap, plus, upright = "" }) {
+  function encoder(parent, { controls }, n, turn, push, where, { minus, cap, plus, upright = "" }) {
     const make = (cls, [x, y], size, text, label) => {
       const b = place(el("button", cls + upright, parent, text), x, y, size, size);
       b.setAttribute("aria-label", `${label}, ${where}`);

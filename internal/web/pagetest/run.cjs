@@ -7,8 +7,8 @@
    SHOTS=/some/folder also saves screenshots there. All pages come from the program itself.
    The parts are independent and run side by side. */
 "use strict";
-const fs = require("fs"), os = require("os"), path = require("path");
-const { execFileSync, spawn } = require("child_process");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const { execFileSync, spawn } = require("node:child_process");
 const { chromium } = require("playwright");
 
 const SHOTS = process.env.SHOTS;
@@ -165,9 +165,9 @@ const parts = {
     await p.waitForTimeout(1200);
     check("a fader the console does not follow goes back", moved !== was && await p.fader(0) === was, [was, moved, await p.fader(0)]);
 
-    await p.evaluate(() => { window.steps = 0; Axum.sim.send = msg => { if (msg.t === "sensor") steps++; return false; }; });
+    await p.evaluate(() => { window.steps = 0; Axum.sim.send = msg => { if (msg.t === "sensor") window.steps++; return false; }; });
     await p.press(ENCODER_UP); await p.waitForTimeout(900);
-    check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => steps) === 1, await p.evaluate(() => steps));
+    check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => window.steps) === 1, await p.evaluate(() => window.steps));
     await p.mouse.up();
   },
 
@@ -196,7 +196,7 @@ const parts = {
     await p.mouse.move(x, y + 60, { steps: 12 }); await p.waitForTimeout(80);
     const seen = await p.evaluate(() => seen);
     check("dragging keeps following the finger", seen.length > 3 && seen.every((v, i) => !i || v > seen[i - 1]) && Math.abs(seen.at(-1) - mine - 40 * perPixel) < 3, seen);
-    await p.evaluate(() => { clearInterval(inject); Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
+    await p.evaluate(() => { clearInterval(window.inject); Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
     await p.mouse.up(); await p.waitForTimeout(500);
     check("after letting go: last position of the console (300)", await p.fader(0) === 300, await p.fader(0));
     check("touch ends with 0", same((await p.sent()).at(-1), [1, 1108, 0]), (await p.sent()).at(-1));
@@ -404,7 +404,7 @@ const parts = {
     const list = [FADERS, { ...FADERS, n: 2, title: "Modules 5-8", configured: false }];
     await send({ t: "panels", v: list }, status(), set(1104, 700));
     check("list comes later: panels are there", await p.isHidden("#empty") && await p.locator(".panel").count() === 2 && await p.fader(0) === 700);
-    check("not set up: title and sentence, no controls", /Modules 5-8[^]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
+    check("not set up: title and sentence, no controls", /Modules 5-8[\s\S]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
     await send(status({ rack: false, problem: "no-connection" })); await send(set(1105, 400));
     check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
     await send(status(), set(1104, 650));

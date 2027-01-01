@@ -4,7 +4,7 @@
    ?demo&faders=8&monitors=0&meters=0 sets the number of panels, &unconfigured=2,5 leaves panels without functions,
    &top=10 puts +10 dB at the top of the faders instead of 0. */
 Axum.WebSocketLink = class {
-  constructor(url, handlers) {
+  constructor(_url, handlers) {
     Axum.sim = this;
     this.handlers = handlers;
     this.operating = false;

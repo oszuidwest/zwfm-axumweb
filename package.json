@@ -1,0 +1,11 @@
+{
+  "name": "zwfm-axumweb",
+  "private": true,
+  "scripts": {
+    "lint": "biome lint --error-on-warnings",
+    "lint:fix": "biome lint --write"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12"
+  }
+}
