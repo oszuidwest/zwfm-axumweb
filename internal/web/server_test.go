@@ -286,28 +286,10 @@ func TestFirstMessages(t *testing.T) {
 	}
 }
 
-func TestViewModeSendsNothingToTheConsole(t *testing.T) {
-	t.Parallel()
-	e := start(t, nil)
-	first, b := e.dial(t), e.dial(t)
-	first.mustOperate()
-	for range 2 { // before and after a refusal
-		b.sensor(1, 1040, 1)
-		b.mustAnswer("busy", false) // proves that the server handled the operation above
-	}
-	if got := e.surface.sent(); len(got) != 0 {
-		t.Errorf("console got %v", got)
-	}
-	e.Close()
-	if !strings.Contains(e.log.String(), "view mode") {
-		t.Error("ignored operation is not in the log")
-	}
-}
-
 // A browser that is already connected gets the panels when the console is found.
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
-	s := New(Waiting("searching"), access.NewDemo(), slog.New(slog.DiscardHandler))
+	s := New(bridge.Waiting("searching"), access.NewDemo(), slog.New(slog.DiscardHandler))
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)
@@ -316,7 +298,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
 		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
 	}
-	s.Use(Waiting("not-found"))
+	s.Use(bridge.Waiting("not-found"))
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
 	b.mustAnswer("no-console", false)
 
@@ -406,6 +388,13 @@ func TestTakeover(t *testing.T) {
 	e := start(t, nil)
 	first, second := e.dial(t), e.dial(t)
 	first.mustOperate()
+	for range 2 { // view mode before and after a refusal
+		second.sensor(1, 1040, 1)
+		second.mustAnswer("busy", false)
+	}
+	if got := e.surface.sent(); len(got) != 0 {
+		t.Errorf("console got %v in view mode", got)
+	}
 	first.sensor(1, 1040, 1)
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}})
 
@@ -423,6 +412,10 @@ func TestTakeover(t *testing.T) {
 	second.sensor(1, 1041, 0)
 	// The release of the first browser comes before anything of the second.
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
+	e.Close()
+	if !strings.Contains(e.log.String(), "view mode") {
+		t.Error("ignored operation is not in the log")
+	}
 }
 
 // The others see what the operator uses, and again with every repeat of what is held. The

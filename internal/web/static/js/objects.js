@@ -50,5 +50,4 @@ Axum.interpolate = (points, x) => {
   return points[points.length - 1][1];
 };
 Axum.positionToDb = (pos, top = 0) => pos < 25 ? -Infinity : Axum.interpolate(Axum.CURVE, pos) - 10 + top;
-Axum.dbToPosition = (db, top = 0) => Math.round(Axum.interpolate(Axum.CURVE.map(([p, d]) => [d, p]), db + 10 - top));
 Axum.formatDb = db => db === -Infinity ? Axum.t("closed") : db.toLocaleString(Axum.language, { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: "exceptZero" }) + " dB";

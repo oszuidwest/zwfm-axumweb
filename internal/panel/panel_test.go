@@ -103,7 +103,7 @@ func TestLookup(t *testing.T) {
 }
 
 func TestHidden(t *testing.T) {
-	for name, k := range map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()} {
+	for name, k := range tables {
 		for i, o := range k.Objects {
 			hidden := Hidden(name, mambanet.FirstObject+uint16(i))
 			if name == "meter" { // nothing on it can be operated

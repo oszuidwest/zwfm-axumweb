@@ -137,13 +137,11 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, se
 		}
 		if err == nil {
 			logged = ""
-		} else {
+		} else if reason := err.Error(); logged == "" || stop == nil && reason != logged {
+			logged = reason
+			log.Warn("no panels from the console, will keep trying", "console", address, "error", err)
 			if stop == nil {
-				server.Use(web.Waiting(problem))
-			}
-			if reason := err.Error(); logged == "" || stop == nil && reason != logged {
-				logged = reason
-				log.Warn("no panels from the console, will keep trying", "console", address, "error", err)
+				server.Use(bridge.Waiting(problem))
 			}
 		}
 		pause := cfg.refreshEvery
@@ -176,7 +174,7 @@ func followAddress(ctx context.Context, cfg config, console func() string, read 
 		}()
 		stop = nil
 		if address == "" {
-			server.Use(web.Waiting("no-address-set"))
+			server.Use(bridge.Waiting("no-address-set"))
 			<-same.Done()
 		} else {
 			stop = follow(same, cfg, address, read, server, log)
@@ -185,7 +183,7 @@ func followAddress(ctx context.Context, cfg config, console func() string, read 
 			return stop
 		}
 		log.Info("another address for the console", "console", console())
-		server.Use(web.Waiting("searching")) // releases pressed buttons, so before disconnecting
+		server.Use(bridge.Waiting("searching")) // releases pressed buttons, so before disconnecting
 		if stop != nil {
 			stop()
 		}
@@ -198,7 +196,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	server := web.New(web.Waiting("searching"), gate, log)
+	server := web.New(bridge.Waiting("searching"), gate, log)
 	server.StateKey = cfg.state
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)

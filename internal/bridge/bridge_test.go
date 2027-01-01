@@ -36,10 +36,16 @@ func TestConnect(t *testing.T) {
 	eventually(t, "a change arrives", func() bool { return s.viewer.has(Update{1, 1104, 300.0}) })
 
 	late := &viewer{}
-	defer s.Subscribe(late.receive)()
-	eventually(t, "a later subscriber gets everything", func() bool {
-		return late.has(Update{1, 1024, "Mod 1"}, Update{1, 1104, 300.0}, Update{2, 1080, 65.0})
-	})
+	cancel := s.Subscribe(late.receive)
+	if !late.has(Update{1, 1024, "Mod 1"}, Update{1, 1104, 300.0}, Update{2, 1080, 65.0}) {
+		t.Error("a later subscriber did not get everything at once")
+	}
+	cancel()
+	c.set(1000, 1104, position(1))
+	eventually(t, "others still get changes", func() bool { return s.viewer.has(Update{1, 1104, 1.0}) })
+	if late.has(Update{1, 1104, 1.0}) {
+		t.Error("called after cancel")
+	}
 	time.Sleep(3 * tickEvery)
 	s.stop()
 
@@ -303,7 +309,7 @@ func TestAsksAgainWhileEngineIsSilent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got, want := len(b.out), 2*len(b.all()); got != want {
+	if got, want := len(b.out), 2*len(b.all); got != want {
 		t.Errorf("%d requests in 9 seconds, want %d", got, want)
 	}
 }
@@ -823,30 +829,12 @@ func TestSensorRefuses(t *testing.T) {
 	}
 }
 
-func TestCancelStopsCalls(t *testing.T) {
-	t.Parallel()
-	c := newConsole(t)
-	s := connect(t, c, nil)
-	s.ready(t)
-	v := &viewer{}
-	cancel := s.Subscribe(v.receive)
-	if !v.has(Update{1, 1104, 512.0}) {
-		t.Error("no values at once")
-	}
-	cancel()
-	c.set(1000, 1104, position(1))
-	eventually(t, "others still get changes", func() bool { return s.viewer.has(Update{1, 1104, 1.0}) })
-	if v.has(Update{1, 1104, 1.0}) {
-		t.Error("called after cancel")
-	}
-}
-
 func TestNothingSetUpOnTheConsole(t *testing.T) {
 	t.Parallel()
 	c := newConsole(t)
 	s := connect(t, c, func(b *Bridge) {
 		none := New(Config{Panels: testPanels[2:]}, b.log)
-		b.panels, b.nodes, b.state = none.panels, none.nodes, none.state
+		b.panels, b.nodes, b.all, b.state = none.panels, none.nodes, none.all, none.state
 	})
 	eventually(t, "the problem shows", func() bool { return s.viewer.now() == State{Problem: problemNoPanels} })
 	time.Sleep(3 * tickEvery)

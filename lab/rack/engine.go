@@ -261,10 +261,11 @@ func (r *Rack) request(a mambanet.AddressMessage, rec *record, now time.Time) {
 			rec = &record{}
 			r.database[a.Identity] = rec
 		}
-		rec.address = 1
-		for r.station(rec.address) != nil || r.taken(rec) {
-			rec.address++
+		address := uint32(1)
+		for r.station(address) != nil || r.owner(address) != nil {
+			address++
 		}
+		rec.address = address
 		r.event(false, "%v gets the new address %08X", a.Identity, rec.address)
 	case now.Sub(rec.seen) <= r.opt.RequestHold: // a request does not count as seen
 		r.event(false, "address request of %v ignored: last seen %d ms ago", a.Identity, now.Sub(rec.seen).Milliseconds())
@@ -274,15 +275,6 @@ func (r *Rack) request(a mambanet.AddressMessage, rec *record, now time.Time) {
 	}
 	rec.seen = now
 	r.reply(a, rec.address)
-}
-
-func (r *Rack) taken(rec *record) bool {
-	for _, other := range r.database {
-		if other != rec && other.address == rec.address {
-			return true
-		}
-	}
-	return false
 }
 
 // reply waits for the next tick. On the console the address server is another program: the

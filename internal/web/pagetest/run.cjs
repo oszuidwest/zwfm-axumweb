@@ -158,7 +158,7 @@ const parts = {
     check("held button: pressed, repeated about every half second, one 0 at the end", /^1{3,}0$/.test(values) && gap < 1000, [values, gap]);
 
     const was = await p.fader(0), [x, y] = await p.at(".fader");
-    await p.evaluate(() => { const s = Axum.sim, sensor = s.sensor; s.sensor = (n, o, v) => { if (o !== 1104) sensor.call(s, n, o, v); }; });
+    await p.evaluate(() => { const s = Axum.sim, set = s.set; s.set = (n, o, v) => { if (o !== 1104) set.call(s, n, o, v); }; });
     await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 60, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
     const moved = await p.fader(0);
     await p.waitForTimeout(1200);
@@ -206,46 +206,23 @@ const parts = {
     check("arrow key: touch, a step of 8, touch released", same(await p.sent(), [[1, 1108, 1], [1, 1104, last - 8], [1, 1108, 0]]), await p.sent());
   },
 
-  async "Connection lost while operating"(check) {
-    const p = await open();
-    await p.operate(); await p.clear();
-    await p.press(COUGH); await p.waitForTimeout(50);
-    await p.evaluate(() => Axum.sim.drop(1500)); await p.waitForTimeout(150);
-    check("page reports the loss, button released, operating off", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0, await p.mode());
-    check("switch is blocked", await p.isDisabled("#mode"));
-    check("console has released", await p.evaluate(() => Axum.sim.values.get("1:1060")) === 0);
-    await p.shot("1440-connection-lost");
-    await p.mouse.up(); await p.mouse.down(); await p.mouse.up();
-    await p.waitForTimeout(1700);
-    check("back, view-only", await p.mode() === "view/ok", await p.mode());
-    check("nothing sent afterwards", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
-
-    await p.operate();
-    const [x, y] = await p.at(".fader");
-    await p.clear();
-    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 40, { steps: 4 });
-    await p.evaluate(() => { Axum.sim.drop(600); Axum.sim.set(1, 1104, 222); });
-    const count = (await p.sensors()).length;
-    await p.mouse.move(x, y - 90, { steps: 4 }); await p.waitForTimeout(1200);
-    check("fader held during the loss: then the console's position, nothing sent afterwards", await p.fader(0) === 222 && (await p.sensors()).length === count, [await p.fader(0), count, await p.sensors()]);
-    await p.mouse.up();
-  },
-
   async "Console lost, taken over"(check) {
-    const p = await open(), start = await p.fader(0);
-    await p.operate(); await p.clear();
+    const mock = new Mock([{ t: "panels", v: [FADERS, { ...FADERS, n: 2 }] }, label(1060, "Talk", 2), status(), set(1104, 815)],
+      msg => [status({ operating: msg.v })]);
+    const p = await open("", { mock }), start = await p.fader(0);
+    await p.operate();
     await p.press(TALK);
-    await p.evaluate(() => Axum.sim.rackLoss(900)); await p.waitForTimeout(150);
+    mock.send(status({ rack: false, problem: "no-connection" })); await p.waitForTimeout(150);
     check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
-    await p.mouse.up(); await p.waitForTimeout(1000);
+    await p.mouse.up(); mock.send(status(), set(1104, 815)); await p.waitForTimeout(100);
     check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
-    await p.operate(); await p.evaluate(() => Axum.sim.takenOver()); await p.waitForTimeout(80);
+    await p.operate(); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
     check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
     check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
     await p.click("#ask-ok"); await p.waitForTimeout(250);
-    check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
+    check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
     await p.click("#mode"); await p.waitForTimeout(80);
     check("switched off by the user: no message", await p.mode() === "view/ok" && await p.isHidden("#notice"));
     check("no requests to other hosts", p.hosts.size === 1, [...p.hosts]);
@@ -311,13 +288,24 @@ const parts = {
     check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
     await sockets.at(-1).close(); await p.waitForTimeout(100);
     check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
-    await p.mouse.up(); await p.waitForTimeout(1200);
+    check("switch is blocked", await p.isDisabled("#mode"));
+    await p.shot("1440-connection-lost");
+    await p.mouse.up(); await p.mouse.down(); await p.mouse.up(); await p.waitForTimeout(1200);
     check("new socket, view-only, nothing sent afterwards", sockets.length === 2 && await p.mode() === "view/ok" && same(mock.sent(), [[1, 1056, 1]]), [sockets.length, got]);
+    await p.operate(); got.length = 0;
+    const [x, y] = await p.at(".fader");
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 40, { steps: 4 });
+    mock.first = [{ t: "panels", v: [FADERS] }, status(), set(1104, 222)];
+    await sockets.at(-1).close(); await p.waitForTimeout(100);
+    const count = got.length;
+    await p.mouse.move(x, y - 90, { steps: 4 }); await p.waitForTimeout(1200);
+    check("fader held during the loss: then the console's position, nothing sent afterwards", count > 0 && await p.fader(0) === 222 && got.length === count, [await p.fader(0), count, got]);
+    await p.mouse.up();
     await p.operate(); await p.press(".fader");
     await p.waitForTimeout(7000);
-    check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
+    check("alive keeps the connection", sockets.length === 3 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
     mock.silent = true; await p.clock.fastForward(6800); await p.waitForTimeout(100);
-    check("program goes silent: loss reported within 7 s", sockets.length >= 3 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
+    check("program goes silent: loss reported within 7 s", sockets.length >= 4 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
     await p.mouse.up();
   },
 

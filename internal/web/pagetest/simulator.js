@@ -7,12 +7,7 @@ Axum.WebSocketLink = class {
   constructor(url, handlers) {
     Axum.sim = this;
     this.handlers = handlers;
-    this.open = false;
-    this.rack = true;
     this.operating = false;
-    this.busy = false;                         // another browser operates
-    this.problem = "";
-    this.held = new Set();
     this.queue = [];
     this.log = [];                             // messages received, for the test
     this.panels = [];
@@ -35,80 +30,35 @@ Axum.WebSocketLink = class {
 
   /* ---- program ---- */
   start() {
-    setTimeout(() => this.connect(), 250);
-    setInterval(() => this.levels(), 50);
-    setInterval(() => this.idle(), 1000);
-    setInterval(() => this.push({ t: "alive" }), 2000);
-  }
-  connect() {
-    this.open = true;
-    this.operating = false;
     this.handlers.onOpen();
-    this.queue = [];
-    this.push({ t: "panels", v: this.panels }, ...this.labels, this.status(), ...this.everything());
+    this.queue.unshift({ t: "panels", v: this.panels }, ...this.labels, this.status());
+    setInterval(() => this.levels(), 50);
+    setInterval(() => {
+      if (this.operating && Date.now() - this.lastSensor >= 120000) {
+        this.operating = false;
+        this.push(this.status(), { t: "notice", v: "idle" });
+      }
+    }, 1000);
   }
-  everything() {
-    return [...this.values].map(([key, v]) => { const [n, o] = key.split(":").map(Number); return { t: "set", n, o, v }; });
-  }
-  status() { return { t: "status", rack: this.rack, operating: this.operating, busy: this.busy, problem: this.problem }; }
+  status() { return { t: "status", rack: true, operating: this.operating, busy: false, problem: "" }; }
   push(...messages) {
-    if (!this.open) return;
     this.queue.push(...messages);
     this.timer ||= setTimeout(() => {
       this.timer = 0;
-      const batch = JSON.parse(JSON.stringify(this.queue));
-      this.queue = [];
-      if (this.open && batch.length) this.handlers.onBatch(batch);
+      this.handlers.onBatch(this.queue.splice(0));
     }, 5);
   }
-  releaseHeld() {
-    for (const key of [...this.held]) { const [n, o] = key.split(":").map(Number); this.sensor(n, o, 0); }
-  }
-  notice(code) { return { t: "notice", v: code }; }
-  stopOperating(code) {
-    const was = this.operating;
-    this.operating = false;
-    this.releaseHeld();
-    this.push(this.status());
-    if (was && code) this.push(this.notice(code));
-  }
-  takenOver() { this.busy = true; this.stopOperating("taken-over"); }
-  idle() {
-    if (this.held.size) this.lastSensor = Date.now();   // a pressed button counts as operating
-    if (this.operating && Date.now() - this.lastSensor >= 120000) this.stopOperating("idle");
-  }
-
   send(msg) {
-    if (!this.open) return false;
     this.log.push(msg);
     if (msg.t === "operate") {
-      if (!msg.v) this.stopOperating();
-      else {
-        const refused = this.busy && !msg.takeover ? "busy" : "";
-        if (!refused) { this.operating = true; this.busy = false; this.lastSensor = Date.now(); }
-        setTimeout(() => this.push(refused ? this.notice(refused) : this.status()), 120);
-      }
-    } else if (msg.t === "sensor" && this.operating && this.rack) {
+      this.operating = msg.v;
       this.lastSensor = Date.now();
-      this.sensor(msg.n, msg.o, msg.v);
+      setTimeout(() => this.push(this.status()), 120);
+    } else if (msg.t === "sensor" && this.operating) {
+      this.lastSensor = Date.now();
+      this.set(msg.n, msg.o, msg.v);
     }
     return true;
-  }
-
-  drop(ms) {
-    this.open = false;
-    this.operating = false;
-    this.releaseHeld();
-    this.handlers.onLost();
-    setTimeout(() => this.connect(), ms);
-  }
-  rackLoss(ms) {
-    this.rack = false;
-    this.operating = false;
-    this.releaseHeld();
-    this.problem = "no-connection";
-    this.push(this.status());
-    setTimeout(() => { this.rack = true; this.problem = ""; this.push(this.status(), ...this.everything()); }, ms);
   }
 
   /* ---- console ---- */
@@ -116,12 +66,7 @@ Axum.WebSocketLink = class {
     const key = n + ":" + o;
     if (this.values.get(key) === v) return;
     this.values.set(key, v);
-    if (this.rack) this.push({ t: "set", n, o, v });
-  }
-  sensor(n, o, v) {
-    const key = n + ":" + o;
-    if ((o >= 1036 && o < 1072) || (o >= 1108 && o < 1112)) { if (v) this.held.add(key); else this.held.delete(key); }   // buttons of a fader panel
-    this.set(n, o, v);
+    this.push({ t: "set", n, o, v });
   }
 
   faderPanel(n, top) {
@@ -155,7 +100,6 @@ Axum.WebSocketLink = class {
   }
 
   levels() {
-    if (!this.rack) return;
     const t = performance.now() / 1000, { FBP } = Axum;
     for (const { n, kind } of this.panels) {
       if (kind === "fader") for (let s = 0; s < 4; s++) this.set(n, FBP.led(s, 1), Math.sin(t * 5 + n + s) > 0 ? 1 : 0);

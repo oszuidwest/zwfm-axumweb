@@ -125,9 +125,9 @@ type Bridge struct {
 
 	panels []Panel
 
-	mu     sync.Mutex
-	parent *mambanet.Node
-	nodes  []*node // the configured panels
+	mu    sync.Mutex
+	all   []*mambanet.Node // parent followed by the configured panels
+	nodes []*node          // the configured panels
 
 	// About the current connection.
 	connected bool
@@ -150,6 +150,12 @@ type Bridge struct {
 
 var _ Surface = (*Bridge)(nil)
 
+// Waiting returns a bridge without panels, for as long as the console is not found. problem
+// is the code of the protocol that says why.
+func Waiting(problem string) *Bridge {
+	return &Bridge{state: State{Problem: problem}, subscribers: map[*func(State, []Update)]bool{}}
+}
+
 // New makes the bridge; nothing is sent before Start. The panels get the numbers 1, 2
 // and so on in the order of config.Panels.
 //
@@ -161,10 +167,10 @@ func New(config Config, logger *slog.Logger) *Bridge {
 		address: config.Address, localPort: config.LocalPort, log: logger, wake: make(chan struct{}, 1),
 		retryFirst: time.Second,
 		limits:     limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
-		parent: &mambanet.Node{
+		all: []*mambanet.Node{{
 			Identity: parentIdentity, Parent: parentIdentity,
 			Name: "Surface software", Description: "AXUM Surface software",
-		},
+		}},
 		subscribers: map[*func(State, []Update)]bool{},
 	}
 	for i, p := range config.Panels {
@@ -181,6 +187,7 @@ func New(config Config, logger *slog.Logger) *Bridge {
 		}
 		n.OnActuator = func(number uint16, v mambanet.Value) { b.actuator(n, number, v) }
 		b.nodes = append(b.nodes, n)
+		b.all = append(b.all, &n.Node)
 	}
 	if len(b.nodes) == 0 {
 		logger.Error("no panel is set up on the console, so there is nothing to connect for")
@@ -209,11 +216,11 @@ func (b *Bridge) Panels() []Panel { return slices.Clone(b.panels) }
 func (b *Bridge) Subscribe(f func(State, []Update)) (cancel func()) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.subscribers[&f] = true
 	var values []Update
 	if b.state.Rack {
 		values = b.known()
 	}
+	b.subscribers[&f] = true
 	f(b.state, values)
 	return func() {
 		b.mu.Lock()
@@ -327,15 +334,6 @@ func (b *Bridge) outgoing() []mambanet.Message {
 
 // The methods below need the mutex.
 
-// all returns the parent and the panels.
-func (b *Bridge) all() []*mambanet.Node {
-	list := []*mambanet.Node{b.parent}
-	for _, n := range b.nodes {
-		list = append(list, &n.Node)
-	}
-	return list
-}
-
 // register starts again without addresses. The next tick announces every node as
 // invalid, so the engine forgets it and sends its full state once it is back. The
 // address server ignores a request within 5 seconds of the last message of that
@@ -345,7 +343,7 @@ func (b *Bridge) all() []*mambanet.Node {
 // answer to the first request gets lost (udp_free_addr).
 func (b *Bridge) register() {
 	b.out = nil
-	for _, n := range b.all() {
+	for _, n := range b.all {
 		n.Reset()
 	}
 	b.refresh()
@@ -363,7 +361,7 @@ func (b *Bridge) handle(m mambanet.Message, now time.Time) {
 			return
 		}
 	}
-	for _, n := range b.all() {
+	for _, n := range b.all {
 		replies, err := n.Handle(m, now)
 		if err != nil {
 			b.log.Warn("invalid message from the console", "from", m.From, "error", err)
@@ -380,7 +378,7 @@ func (b *Bridge) announced(a mambanet.AddressMessage, now time.Time) {
 		b.engine = now
 	}
 	ours := func(n *mambanet.Node) bool { return n.Identity == a.Identity }
-	if !slices.ContainsFunc(b.all(), ours) {
+	if !slices.ContainsFunc(b.all, ours) {
 		b.refresh()
 		return
 	}
@@ -416,7 +414,7 @@ func (b *Bridge) tick(now time.Time) error {
 	b.checkEngine(now)
 	b.checkAddresses(now)
 	if !b.quiet {
-		for _, n := range b.all() {
+		for _, n := range b.all {
 			b.out = append(b.out, n.Tick(now)...)
 		}
 	}

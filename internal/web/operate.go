@@ -139,7 +139,7 @@ func (s *Server) recheck(c *client) bool {
 
 // watch ends operating when the console drops out, so that nobody operates by
 // surprise when it is back, and when a held button gets no more repeats: then the
-// page hangs or is gone. The first is not done in client.update, because that must
+// page hangs or is gone. The first is not done in the subscription callback, because that must
 // not take s.mu.
 func (s *Server) watch(ctx context.Context, c *client) {
 	tick := time.NewTicker(s.holdWait / 10)
