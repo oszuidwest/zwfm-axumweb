@@ -76,7 +76,8 @@ type (
 type source struct {
 	surface bridge.Surface
 	kinds   map[int]string // panel number to kind
-	hello   []any          // panels and labels, the first messages for every browser
+	labels  Labels
+	hello   []any // panels and labels, the first messages for every browser
 }
 
 func newSource(surface bridge.Surface, labels Labels) *source {
@@ -84,7 +85,7 @@ func newSource(surface bridge.Surface, labels Labels) *source {
 	if panels == nil {
 		panels = []bridge.Panel{} // the page expects a list, not null
 	}
-	src := &source{surface: surface, kinds: map[int]string{}, hello: []any{plainMessage{"panels", panels}}}
+	src := &source{surface: surface, kinds: map[int]string{}, labels: labels, hello: []any{plainMessage{"panels", panels}}}
 	for _, p := range panels {
 		src.kinds[p.N] = p.Kind
 		for object, text := range labels[p.N] {
@@ -107,6 +108,8 @@ type request struct {
 
 // Server connects browsers to the console.
 type Server struct {
+	StateKey string // for GET /state; empty: there is no such address. Set it before serving.
+
 	gate    *access.Gate
 	log     *slog.Logger
 	handler http.Handler

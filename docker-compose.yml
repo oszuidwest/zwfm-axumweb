@@ -10,6 +10,7 @@ services:
       - AXUMWEB_CLIENT_ID
       - AXUMWEB_CLIENT_SECRET
       - AXUMWEB_ADMIN
+      - AXUMWEB_STATE_KEY
     volumes:
       - data:/data
     restart: unless-stopped
