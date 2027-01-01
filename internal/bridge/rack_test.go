@@ -9,38 +9,19 @@ import (
 	"net"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
-// events keeps what the simulated console reports.
-type events struct {
-	mu   sync.Mutex
-	list []string
-}
-
-func (e *events) add(event string) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.list = append(e.list, event)
-}
-
-// with returns the events that contain a text.
-func (e *events) with(text string) []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(e.list), func(s string) bool { return !strings.Contains(s, text) })
-}
-
-func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
+// startRack starts a simulated console and returns it with its log.
+func startRack(t *testing.T) (*rack.Rack, *logBuffer) {
 	t.Helper()
-	seen := &events{}
-	options.Log = seen.add
-	options.Panels = rack.Panels(2, true, true)
-	r, err := rack.Start(options)
+	seen := &logBuffer{}
+	r, err := rack.Start(rack.Options{
+		Panels: rack.Panels(2, true, true), RequestHold: time.Millisecond, Log: func(event string) { fmt.Fprintln(seen, event) },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +76,7 @@ func freePort(t *testing.T) int {
 // programs on the console.
 func TestAgainstSimulatedConsole(t *testing.T) {
 	t.Parallel()
-	r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, seen := startRack(t)
 	s := runOn(t, r, Config{}, 5*time.Second)
 	loaded(t, s)
 
@@ -144,7 +125,7 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 // still on, so both are released.
 func TestNetworkBreakWithHeldButtons(t *testing.T) {
 	t.Parallel()
-	r, _ := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, _ := startRack(t)
 	s := runOn(t, r, Config{}, 5*time.Second)
 	loaded(t, s)
 	const talkback, onButton = 1044, 1061
@@ -173,7 +154,7 @@ func TestShortSilence(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+			r, seen := startRack(t)
 			s := runOn(t, r, Config{}, 10*time.Second)
 			loaded(t, s)
 			for _, object := range tt.held {
@@ -250,7 +231,7 @@ func TestShortSilence(t *testing.T) {
 // server can answer; only the next request, 6 seconds later, gets an address.
 func TestOneClientForTheGateway(t *testing.T) {
 	t.Parallel()
-	r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, seen := startRack(t)
 	port := freePort(t)
 	s := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
 	loaded(t, s)

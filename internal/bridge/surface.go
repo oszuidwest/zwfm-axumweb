@@ -25,8 +25,8 @@ type Update struct {
 // State is sent on every change. When Rack turns false all earlier values are stale;
 // after it turns true the bridge sends every value again.
 type State struct {
-	Rack    bool   // the panels can be operated: at least one is loaded and only we use them
-	Problem string // empty, or one of the codes below
+	Rack    bool   // the panels can be operated: all have an address, at least one is loaded and only we use them
+	Problem string // empty, or one of the codes in docs/protocol.md
 }
 
 // Surface is what the web package needs. *Bridge implements it.
@@ -41,7 +41,7 @@ type Surface interface {
 	Sensor(panel int, object uint16, value float64) error
 }
 
-// Codes for State.Problem. The page has the sentences, the log has the details.
+// Codes for State.Problem of a bridge made with New. The page has the sentences, the log has the details.
 const (
 	problemNoConnection = "no-connection"
 	problemNoPanels     = "no-panels"

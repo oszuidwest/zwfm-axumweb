@@ -12,10 +12,10 @@ The protocol itself is in [mambanet-go](https://github.com/oszuidwest/mambanet-g
 | `internal/discover` | reads from the console's database which panels there are | nothing else |
 | `internal/bridge` | the one connection to the console (UDP), the nodes and the last known state | `mambanet`, `panel`, and the type `discover.Panel` |
 | `internal/access` | login with Microsoft, roles, the settings of a manager and their file | nothing else |
-| `internal/web` | HTTP, WebSocket, who operates, releasing buttons, the management page | `access`, and the interface `Surface` below |
+| `internal/web` | HTTP, WebSocket, who operates, releasing buttons, the management page | `access`, `panel`, and the interface `Surface` below |
 | `lab/rack` | a fake console for tests and for `-demo` | the codec of `mambanet`, `panel`, and the type `discover.Panel` |
 
-`lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides. It does share the object tables of `panel`: a test there compares them byte for byte with the original ones.
+`lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides. It does share the object tables of `panel`: a test there compares them byte for byte with the original ones, except three objects of the card reader that the original announces wrongly.
 
 ## Finding the panels
 
