@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -104,21 +105,18 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 // start connects with the console. stop waits until the connection is closed.
 func start(console *bridge.Bridge) (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		console.Run(ctx)
-	}()
+	var running sync.WaitGroup
+	running.Go(func() { console.Run(ctx) })
 	return func() {
 		cancel()
-		<-done
+		running.Wait()
 	}
 }
 
 // follow reads the panels again and again until ctx ends, and connects anew when
 // they changed. Not without a change: every new connection makes the console write
 // to its database. It returns how to close the last connection, or nil.
-func follow(ctx context.Context, cfg config, address string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
+func follow(ctx context.Context, cfg config, address string, read readPanels, server *web.Server, log *slog.Logger) (stop func()) {
 	host := address
 	if h, _, err := net.SplitHostPort(address); err == nil {
 		host = h
@@ -154,7 +152,7 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 			logged = ""
 		} else {
 			if stop == nil {
-				waiting.Report(problem)
+				server.Use(web.Waiting(problem))
 			}
 			if reason := err.Error(); logged == "" || stop == nil && reason != logged {
 				logged = reason
@@ -176,7 +174,7 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 
 // followAddress does the same for the address that console returns, also when it changes:
 // a manager sets it on the page.
-func followAddress(ctx context.Context, cfg config, console func() string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
+func followAddress(ctx context.Context, cfg config, console func() string, read readPanels, server *web.Server, log *slog.Logger) (stop func()) {
 	for {
 		address := console()
 		same, moved := context.WithCancel(ctx)
@@ -191,17 +189,16 @@ func followAddress(ctx context.Context, cfg config, console func() string, read 
 		}()
 		stop = nil
 		if address == "" {
-			waiting.Report("no-address-set")
+			server.Use(web.Waiting("no-address-set"))
 			<-same.Done()
 		} else {
-			waiting.Report("searching")
-			stop = follow(same, cfg, address, read, waiting, server, log)
+			stop = follow(same, cfg, address, read, server, log)
 		}
 		if ctx.Err() != nil {
 			return stop
 		}
 		log.Info("another address for the console", "console", console())
-		server.Use(waiting) // releases pressed buttons, so before disconnecting
+		server.Use(web.Waiting("searching")) // releases pressed buttons, so before disconnecting
 		if stop != nil {
 			stop()
 		}
@@ -214,8 +211,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	waiting := web.NewWaiting()
-	server := web.New(waiting, gate, log)
+	server := web.New(web.Waiting("searching"), gate, log)
 	server.StateKey = cfg.state
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
@@ -225,7 +221,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	}()
 	log.Info("page ready", "listen", listener.Addr().String())
 
-	stop := followAddress(ctx, cfg, console, read, waiting, server, log)
+	stop := followAddress(ctx, cfg, console, read, server, log)
 	log.Info("stopping")
 	_ = httpServer.Close()
 	server.Close() // releases pressed buttons, so before disconnecting

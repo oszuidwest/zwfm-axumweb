@@ -257,7 +257,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	want := []string{""} // no panels at first
 	check := func(step string) {
 		t.Helper()
-		if got := b.titles(); !slices.Equal(got, want) {
+		if got := slices.Compact(b.titles()); !slices.Equal(got, want) {
 			t.Fatalf("%s: panels %q, want %q", step, got, want)
 		}
 	}

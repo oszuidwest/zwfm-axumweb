@@ -309,8 +309,7 @@ func TestViewModeSendsNothingToTheConsole(t *testing.T) {
 // A browser that is already connected gets the panels when the console is found.
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
-	w := NewWaiting()
-	s := New(w, access.NewDemo(), slog.New(slog.DiscardHandler))
+	s := New(Waiting("searching"), access.NewDemo(), slog.New(slog.DiscardHandler))
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)
@@ -319,7 +318,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
 		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
 	}
-	w.Report("not-found")
+	s.Use(Waiting("not-found"))
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
 	b.mustAnswer("no-console", false)
 
@@ -331,7 +330,6 @@ func TestConsoleIsFoundLater(t *testing.T) {
 		subs:   map[int]func(bridge.State, []bridge.Update){},
 	}
 	s.Use(surface)
-	w.Report("late") // the old surface must not be heard any more
 	b.until("value", func(m message) bool { return m.T == "set" && m.V == 512.0 })
 
 	var order []string
@@ -361,8 +359,9 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	s.Use(next)
 	(&env{surface: surface}).eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "changed" })
-	b.sensor(1, 1040, 1)              // a repeat that was on its way
-	b.mustAnswer("no-console", false) // nobody operates a console that is not there yet
+	surface.publish(bridge.State{Rack: true}) // nobody listens to the old one any more
+	b.sensor(1, 1040, 1)                      // a repeat that was on its way
+	b.mustAnswer("no-console", false)         // nobody operates a console that is not there yet
 	if got := next.sent(); len(got) != 0 {
 		t.Errorf("new console got %v", got)
 	}
