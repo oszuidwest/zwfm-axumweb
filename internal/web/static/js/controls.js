@@ -68,16 +68,15 @@ Axum.Controls = class {
     let pointer = null, from = null, refused = false;   // from: where a finger came down that can still become a swipe
     const free = () => { pointer = null; this.release(id); };
     const start = event => { this.release(id); return begin(event); };
-    /* If the console does not fit, a finger can also swipe, and that must not operate anything. So a button waits until the
-       finger stays or lets go, and a fader until it moves up or down. */
+    /* If the console does not fit or is zoomed in, a finger can also swipe, and that must not operate anything. So a button
+       waits until the finger stays or lets go, and a fader until it moves up or down. */
     el.addEventListener("pointerdown", event => {
       refused = !this.mayOperate();
       if (refused || event.button !== 0 || event.ctrlKey || pointer !== null) return;
-      if (event.pointerType === "touch" && document.body.classList.contains("scrolls")) {
-        let timer = 0;
+      if (event.pointerType === "touch" && (document.body.classList.contains("scrolls") || visualViewport.scale > 1)) {
         if (!this.hold(id, () => { clearTimeout(timer); from = null; })) return;
         from = event;
-        if (!move) timer = setTimeout(start, Axum.Controls.SWIPE_MS);
+        const timer = move ? 0 : setTimeout(start, Axum.Controls.SWIPE_MS);
       } else if (!begin(event)) return;
       pointer = event.pointerId;
       try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }

@@ -1,5 +1,6 @@
 /* The panels are drawn after the console and scale as a whole to the height of the screen. */
-main { flex: 1 0 auto; display: flex; flex-direction: column; overflow-x: auto; overscroll-behavior-x: contain; }
+html { overscroll-behavior-x: contain; }
+main { flex: 1 0 auto; display: flex; flex-direction: column; overflow-x: auto; }
 #empty { margin: auto; padding: 24px; max-width: 44ch; text-align: center; font-size: 16px; line-height: 24px; color: #fff; }
 #empty:not([hidden]) + #panels { display: none; }
 #panels { --scale: 1; flex: 1 0 auto; min-width: max-content; display: flex; justify-content: center; align-items: center; gap: 2px; padding: 8px; }

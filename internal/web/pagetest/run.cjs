@@ -337,6 +337,18 @@ const parts = {
     await p.waitForTimeout(40);
     check("a key and a finger on the same button: pressed and released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
 
+    await p.setViewportSize({ width: 1366, height: 1024 });
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 }); await p.waitForTimeout(100); await p.clear();
+    for (const selector of [COUGH, ".fader"]) {
+      const [zx, zy] = await p.at(selector);
+      await touch("touchStart", [[zx, zy]]);
+      for (let i = 1; i <= 5; i++) await touch("touchMove", [[zx + 12 * i, zy - i]]);
+      await touch("touchEnd", []);
+    }
+    await p.waitForTimeout(40);
+    check("the console fits but is zoomed in: a swipe operates nothing", !(await p.sent()).length && !await p.evaluate(() => document.body.classList.contains("scrolls")), await p.sent());
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+
     await p.setViewportSize({ width: 844, height: 390 });
     await p.goto(program.address + "?demo&faders=2"); await p.waitForTimeout(800); await p.operate(); await p.clear();
     await swipe(COUGH, 0, -150);
