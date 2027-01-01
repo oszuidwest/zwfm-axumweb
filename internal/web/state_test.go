@@ -42,7 +42,7 @@ func TestState(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	s.StateKey = "key"
-	s.source.labels = Labels{1: {1041: "PFL", 1061: "On", 1057: "Start", 1069: "Stop"}} // module 2; no text for 1065
+	s.Use(s.surface, Labels{1: {1041: "PFL", 1061: "On", 1057: "Start", 1069: "Stop"}}) // module 2; no text for 1065
 	for object, value := range map[uint16]any{1025: "Mod 2", 1029: "Mic 2", 1105: 536.0, 1061: 1.0, 1057: 0.0, 1065: 1.0, 1069: 1.0, 1106: 24.0} {
 		s.surface.values = append(s.surface.values, bridge.Update{Panel: 1, Object: object, Value: value})
 	}
