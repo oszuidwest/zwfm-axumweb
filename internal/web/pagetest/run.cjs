@@ -231,9 +231,9 @@ const parts = {
   },
 
   async "Two minutes without use"(check) {
-    const p = await open("?demo", { clock: true, viewport: { width: 360, height: 740 } });
+    const p = await open("?demo", { clock: true, viewport: { width: 320, height: 740 } });
     await p.clock.runFor(1000); await p.click("#mode"); await p.click("#ask-ok"); await p.clock.runFor(300);
-    await p.evaluate(m => Axum.sim.push(m), me({ role: "operate" }));
+    await p.evaluate(list => list.forEach(m => Axum.sim.push(m)), [me({ role: "operate" }), { t: "people", v: [{ name: "Lisa" }, { name: "Robin", operating: true, you: true }] }]);
     const bar = await p.locator("#bar").boundingBox();
     for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
       await p.press(selector);
@@ -242,8 +242,8 @@ const parts = {
       await p.mouse.up(); await p.clock.runFor(500);
     }
     await p.clock.runFor(95000);
-    const warning = await p.innerText("#status-sub");
-    check("warns beforehand, and on a phone the bar stays one row at the bottom", /stops in \d+ s/.test(warning) && bar.height === 46 && bar.y + bar.height === 740 && same(await p.locator("#bar").boundingBox(), bar), warning);
+    const warning = await p.innerText("#status-sub"), whole = await p.evaluate(() => { const e = document.querySelector("#status-sub"); return e.scrollHeight <= e.clientHeight && e.scrollWidth <= e.clientWidth; });
+    check("warns beforehand, and on the smallest phone the whole text fits and the bar stays one row at the bottom", /^Off in \d+ s$/.test(warning) && whole && bar.height === 46 && bar.y + bar.height === 740 && same(await p.locator("#bar").boundingBox(), bar), warning);
     await p.clock.runFor(27000);
     check("stops after 2 minutes with a message", await p.mode() === "view/ok" && /nothing was used for 2 minutes/.test(await p.innerText("#notice")), [await p.mode(), await p.innerText("#notice")]);
   },
