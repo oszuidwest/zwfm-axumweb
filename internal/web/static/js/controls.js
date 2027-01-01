@@ -6,7 +6,7 @@ Axum.Controls = class {
   static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
   static SEND_MS = 50;           // a fader sends at most 20 times per second
   static TOUCH_MS = 1000;        // how long the name of somebody else stays
-  static SWIPE_MS = 150;         // a finger that is on a button for this long does not swipe
+  static SWIPE_MS = 300;         // a finger that is on a button for this long does not swipe
   static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
 
   /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
@@ -59,31 +59,32 @@ Axum.Controls = class {
       if (!event.repeat) begin();
       return true;
     };
-    let pointer = null, press = null;
+    let pointer = null, press = null, refused = false;
     const free = () => { pointer = null; this.release(id); };
     /* A swipe over the panels must not press the button it starts on. So a finger presses when it stays or lets go.
        If the browser scrolls first, it cancels the pointer. */
     const pressLater = () => {
-      const timer = setTimeout(() => press(), Axum.Controls.SWIPE_MS);
+      let timer = 0;
+      if (!this.hold(id, () => { clearTimeout(timer); press = null; })) return false;
       press = () => { this.release(id); begin(); };
-      this.holds.set(id, () => { clearTimeout(timer); press = null; });
+      timer = setTimeout(press, Axum.Controls.SWIPE_MS);
+      return true;
     };
     el.addEventListener("pointerdown", event => {
-      if (event.button !== 0 || event.ctrlKey || pointer !== null || !this.mayOperate()) return;
-      if (!move && event.pointerType === "touch" && document.body.classList.contains("scrolls")) pressLater();
-      else if (!begin(event)) return;
+      refused = !this.mayOperate();
+      if (refused || event.button !== 0 || event.ctrlKey || pointer !== null) return;
+      const canSwipe = !move && event.pointerType === "touch" && document.body.classList.contains("scrolls");
+      if (!(canSwipe ? pressLater() : begin(event))) return;
       pointer = event.pointerId;
       try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }
     });
-    /* Not on pointerdown: that can be the start of a swipe. */
-    el.addEventListener("click", () => { if (!this.mayOperate()) this.refused(); });
+    el.addEventListener("click", () => { if (refused) this.refused(); });   // and not on pointerdown: that can be a swipe
     if (move) el.addEventListener("pointermove", event => { if (event.pointerId === pointer && this.holds.has(id)) move(event); });
+    /* Once pressed, a finger that drifts must not scroll: that would release the button. */
+    else el.addEventListener("touchmove", event => { if (pointer !== null && !press) event.preventDefault(); }, { passive: false });
+    el.addEventListener("pointerup", event => { if (event.pointerId === pointer) press?.(); });   // a short tap
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      el.addEventListener(type, event => {
-        if (event.pointerId !== pointer) return;
-        if (type === "pointerup") press?.();   // a short tap
-        free();
-      });
+      el.addEventListener(type, event => { if (event.pointerId === pointer) free(); });
     }
     /* Only for a key: a tap with a second finger moves the focus while the first one still holds. */
     el.addEventListener("blur", () => { if (pointer === null) free(); });

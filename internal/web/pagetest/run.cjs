@@ -29,6 +29,8 @@ function withoutRepeats(sensors) {
   });
 }
 
+const toucher = cdp => (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+
 let browser, program;
 const errors = [];
 
@@ -215,8 +217,9 @@ const parts = {
     check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
     await p.mouse.up(); mock.send(status(), set(1104, 815)); await p.waitForTimeout(100);
     check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
-    await p.operate(); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
-    check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
+    await p.operate(); await p.press(TALK); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
+    await p.mouse.up(); await p.waitForTimeout(40);
+    check("taken over by another browser while pressing: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
     check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
@@ -245,10 +248,9 @@ const parts = {
   async "Touch screen (1024 x 768)"(check) {
     const p = await open("?demo", { viewport: { width: 1024, height: 768 }, hasTouch: true });
     await p.operate(); await p.clear();
-    const cdp = await p.context().newCDPSession(p);
-    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const touch = toucher(await p.context().newCDPSession(p));
     const a = await p.at(COUGH), f = await p.at(".fader >> nth=4");
-    await touch("touchStart", [a]); await p.waitForTimeout(200); await touch("touchStart", [a, f]);
+    await touch("touchStart", [a]); await p.waitForTimeout(400); await touch("touchStart", [a, f]);
     await touch("touchMove", [a, [f[0], f[1] - 20]]); await touch("touchMove", [a, [f[0], f[1] - 40]]); await p.waitForTimeout(100);
     const both = await p.sent();
     check("button held while another finger drags a fader", same(both[0], [1, 1060, 1]) && both.some(m => m[0] === 2 && m[1] === 1104) && !both.some(m => m[1] === 1060 && m[2] === 0), both);
@@ -272,7 +274,7 @@ const parts = {
 
   async "Swiping on a phone"(check) {
     const p = await open("?demo", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
-    const cdp = await p.context().newCDPSession(p);
+    const cdp = await p.context().newCDPSession(p), touch = toucher(cdp);
     const left = () => p.evaluate(() => document.querySelector("main").scrollLeft);
     const swipe = async (selector, x, y = 0) => {
       const [fromX, fromY] = await p.at(selector);
@@ -298,10 +300,28 @@ const parts = {
     await p.clear(); await p.touchscreen.tap(...await p.at(COUGH));
     check("a short tap presses and releases", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
     await p.clear();
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: (await p.at(COUGH))[0], y: (await p.at(COUGH))[1] }] });
-    await p.evaluate(() => window.dispatchEvent(new Event("blur"))); await p.waitForTimeout(250);
+    const [x, y] = await p.at(COUGH);
+    await touch("touchStart", [[x, y]]); await p.waitForTimeout(400);
+    for (let i = 1; i <= 6; i++) await touch("touchMove", [[x + 8 * i, y]]);
+    await p.waitForTimeout(40);
+    check("a held button stays pressed when the finger drifts", same(await p.sent(), [[1, 1060, 1]]) && await left() === 0, [await p.sent(), await left()]);
+    await touch("touchEnd", []);
+    await p.clear();
+    await touch("touchStart", [await p.at(COUGH)]);
+    await p.evaluate(() => window.dispatchEvent(new Event("blur"))); await p.waitForTimeout(400);
     check("window loses focus before the press: nothing is pressed", !(await p.sent()).length, await p.sent());
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await touch("touchEnd", []); await p.clear();
+    await p.focus(COUGH); await p.keyboard.down("Space"); await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(400);
+    await p.keyboard.up("Space"); await touch("touchEnd", []);
+    await p.waitForTimeout(40);
+    check("a key and a finger on the same button: pressed and released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.context().close();
+
+    const q = await open("?demo&faders=2", { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
+    await q.operate(); await q.clear();
+    const low = await q.context().newCDPSession(q), [onX, onY] = await q.at(COUGH);
+    await low.send("Input.synthesizeScrollGesture", { x: onX, y: onY, xDistance: 0, yDistance: -150, gestureSourceType: "touch", speed: 900 });
+    check("a small console on a low screen: a swipe down the page presses nothing", await q.evaluate(() => scrollY) > 100 && !(await q.sent()).length, [await q.evaluate(() => scrollY), await q.sent()]);
   },
 
   async "WebSocket"(check) {
@@ -684,10 +704,11 @@ const parts = {
         const last = () => p.evaluate(() => [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right);
         const end = await p.evaluate(() => { const main = document.querySelector("main"); main.scrollLeft = 1e5; return main.scrollLeft; });
         check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, await last() <= width && (end > 0) === await p.evaluate(() => document.body.classList.contains("scrolls")), [await last(), end]);
-        await p.evaluate(() => { document.querySelector("main").scrollLeft = 0; });
+        await p.waitForTimeout(50);                // meters are only drawn on screen
         const times = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
-        await p.shot(width + query.replace(/[&=#,]/g, "-"));
+        await p.evaluate(() => { document.querySelector("main").scrollLeft = 0; });
+        await p.shot(width + query.replace(/[&=]/g, "-"));
         await p.context().close();
       }
     }));

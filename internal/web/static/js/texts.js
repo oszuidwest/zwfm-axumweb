@@ -237,4 +237,3 @@ Axum.t = (key, values = {}) => {
 document.documentElement.lang = Axum.language;
 document.title = Axum.t("pageTitle");
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = Axum.t(e.dataset.t);
-for (const e of document.querySelectorAll("[data-t-label]")) e.setAttribute("aria-label", Axum.t(e.dataset.tLabel));

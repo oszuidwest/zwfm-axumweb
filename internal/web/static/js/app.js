@@ -145,17 +145,16 @@
 
   /* ---------- Size of the panels ---------- */
   /* Panels are 1024 high and scale as a whole. The whole console is on the page: if it would get too small
-     to operate, it gets the height of the screen and scrolls sideways. */
+     to operate, the page scrolls. Sideways if possible, and on a very low screen also down. */
   const WIDTH = { fader: 392, monitor: 246, meter: 246 }, HEIGHT = 1024, GAP = 2, EDGE = 8;
   const SMALL = 0.6;
 
   function layout() {
     const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
     const byWidth = (document.documentElement.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
-    const byHeight = Math.max(SMALL, (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT);
-    const scrolls = byWidth < SMALL;
-    document.body.classList.toggle("scrolls", scrolls);
-    $("panels").style.setProperty("--scale", (scrolls ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
+    const byHeight = (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT;
+    document.body.classList.toggle("scrolls", Math.min(byWidth, byHeight) < SMALL);
+    $("panels").style.setProperty("--scale", Math.max(SMALL, byWidth < SMALL ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
   }
   window.addEventListener("resize", layout);
 
@@ -242,7 +241,7 @@
     $("mode").disabled = !live() || !panels.length;
     $("mode").setAttribute("aria-checked", String(on));
     write($("mode-text"), t(on ? "modeOn" : "modeOff"));
-    Axum.meters.run(live() && !store.fresh && panels.some(p => p.kind === "meter"));
+    Axum.meters.run(live() && !store.fresh);
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
 
