@@ -12,3 +12,5 @@ permissions:
 jobs:
   go:
     uses: oszuidwest/.github-templates/.github/workflows/go-ci.yml@v3
+    with:
+      enable-frontend: true

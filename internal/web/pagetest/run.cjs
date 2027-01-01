@@ -7,8 +7,8 @@
    SHOTS=/some/folder also saves screenshots there. All pages come from the program itself.
    The parts are independent and run side by side. */
 "use strict";
-const fs = require("fs"), os = require("os"), path = require("path");
-const { execFileSync, spawn } = require("child_process");
+const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+const { execFileSync, spawn } = require("node:child_process");
 const { chromium } = require("playwright");
 
 const SHOTS = process.env.SHOTS;
@@ -401,7 +401,7 @@ const parts = {
     const list = [FADERS, { ...FADERS, n: 2, title: "Modules 5-8", configured: false }];
     await send({ t: "panels", v: list }, status(), set(1104, 700));
     check("list comes later: panels are there", await p.isHidden("#empty") && await p.locator(".panel").count() === 2 && await p.fader(0) === 700);
-    check("not set up: title and sentence, no controls", /Modules 5-8[^]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
+    check("not set up: title and sentence, no controls", /Modules 5-8[\s\S]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
     await send(status({ rack: false, problem: "no-connection" })); await send(set(1105, 400));
     check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
     await send(status(), set(1104, 650));

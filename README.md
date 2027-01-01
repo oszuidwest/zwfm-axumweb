@@ -91,7 +91,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 `go run . -demo` starts the simulated console, with `/state` if `AXUMWEB_STATE_KEY` is set. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the first three `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
 
-`go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
+`go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`. `bun install` and `bun run lint` check the JavaScript and CSS of the page.
 
 How the parts fit together is in [docs/protocol.md](docs/protocol.md).
 

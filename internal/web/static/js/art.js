@@ -11,7 +11,7 @@
 
   /* Fine grain of the aluminium: a small tile with faint specks. */
   let seed = 7;
-  const random = max => (seed = seed * 16807 % 2147483647) % (max * 10) / 10;
+  const random = max => { seed = seed * 16807 % 2147483647; return seed % (max * 10) / 10; };
   const specks = color => `<path stroke="${color}" d="${range(90).map(() => `M${random(64)} ${random(64)}h1`).join("")}"/>`;
 
   /* Shared shapes, once per page. */

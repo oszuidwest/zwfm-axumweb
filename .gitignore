@@ -2,3 +2,4 @@
 /axumweb.json
 *.cap
 /local/
+/node_modules/

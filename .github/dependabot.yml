@@ -19,3 +19,8 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
+  - package-ecosystem: "bun"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"

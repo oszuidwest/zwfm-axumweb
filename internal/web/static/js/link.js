@@ -18,7 +18,8 @@ Axum.WebSocketLink = class {
   }
 
   connect() {
-    const ws = this.ws = new WebSocket(this.url);
+    const ws = new WebSocket(this.url);
+    this.ws = ws;
     let heard = Date.now();
     ws.onopen = () => { if (ws === this.ws) this.handlers.onOpen(); };
     ws.onmessage = event => {
