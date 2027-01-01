@@ -264,7 +264,7 @@ const parts = {
     await p.waitForTimeout(100);
     const now = [await p.fader(0), await p.fader(4)];
     check("two faders at the same time, each follows its own finger", now[0] < before[0] && now[1] > before[1], [before, now]);
-    check("dragging does not scroll, zoom or select text", same(await p.evaluate(() => [scrollX, scrollY, visualViewport.scale, String(getSelection())]), [0, 0, 1, ""]));
+    check("dragging does not scroll, zoom or select text", same(await p.locator("main").evaluate(m => [m.scrollLeft, m.scrollTop, visualViewport.scale, String(getSelection())]), [0, 0, 1, ""]));
     await touch("touchEnd", []);
     await p.setViewportSize({ width: 1920, height: 900 }); await p.waitForTimeout(100); await p.clear();
     await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(50);
@@ -733,9 +733,10 @@ const parts = {
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height, size);
         await p.shot(width + query.replace(/[&=]/g, "-"));
+        check(`${width} x ${height} ${query || "default"}: all panels shown`, await p.locator(".panel:visible").count() === await p.evaluate(() => Axum.sim.panels.length));
         const right = await p.evaluate(() => { document.querySelector("main").scrollLeft = 1e5; return [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right; });
         check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, right <= width, right);
-        await p.waitForTimeout(50);                // meters are only drawn on screen
+        await p.waitForTimeout(50);                // the browser lays out the meters after scrolling
         const times = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
         await p.context().close();
