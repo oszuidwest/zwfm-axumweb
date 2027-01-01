@@ -270,7 +270,9 @@ const parts = {
     await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(50);
     check("the whole console fits: a finger presses at once", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
     await touch("touchEnd", []);
-    await p.addStyleTag({ content: "main::-webkit-scrollbar { height: 15px; }" });
+    await p.addStyleTag({ content: "::-webkit-scrollbar { width: 15px; height: 15px; }" });
+    await p.setViewportSize({ width: 1265, height: 768 }); await p.waitForTimeout(100);
+    check("a smaller window in which the console still fits: no swiping", await p.evaluate(() => { const main = document.querySelector("main"); return main.scrollWidth <= main.clientWidth && !document.body.classList.contains("scrolls"); }));
     await p.setViewportSize({ width: 1000, height: 768 }); await p.waitForTimeout(100);
     const room = await p.evaluate(() => { const main = document.querySelector("main"); return [main.offsetHeight - main.clientHeight, document.documentElement.scrollHeight]; });
     check("a scrollbar that takes room: the page does not scroll down", same(room, [15, 768]), room);
@@ -344,7 +346,7 @@ const parts = {
     await p.setViewportSize({ width: 1366, height: 1024 });
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 }); await p.waitForTimeout(100); await p.clear();
     const pan = () => p.evaluate(() => visualViewport.offsetLeft), panned = [await pan()];
-    for (const selector of [COUGH, ".fader >> nth=3"]) { await swipe(selector, -60, -5); panned.push(await pan()); }
+    for (const selector of [COUGH, FADER]) { await swipe(selector, -60, -5); panned.push(await pan()); }
     check("the console fits but is zoomed in: a swipe moves the page and operates nothing", !(await p.sent()).length && panned[0] < panned[1] && panned[1] < panned[2], [await p.sent(), panned]);
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
 

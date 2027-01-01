@@ -150,7 +150,7 @@
 
   function layout() {
     const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
-    const byWidth = (document.documentElement.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
+    const byWidth = (window.innerWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
     const byHeight = (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT;
     const fit = Math.min(byWidth, byHeight);
     const scrolls = document.body.classList.toggle("scrolls", fit < SMALL);
