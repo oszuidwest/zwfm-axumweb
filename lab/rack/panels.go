@@ -176,7 +176,7 @@ func objectsOf(product uint16, firmware byte) []object {
 		return monitorObjects()
 	case product == products["meter"] && firmware == 8:
 		return meterObjects()
-	case product == 1001 && firmware == 0: // the parent of the software panels
+	case firmware == 0: // the parent of the software panels, of any program
 		return []object{}
 	}
 	return nil

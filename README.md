@@ -67,7 +67,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 ## Known limits
 
 - One computer can run it for one console only, because the local port is fixed.
-- Run it once per console, and not together with the original Windows program: both use the same identity on the console.
+- Run it once per console, and not together with the original Windows program: to the console both are the same panels.
 - A login holds for one address. Somebody who opens the page under another name or IP address logs in again there, if that address has a redirect URI at Microsoft.
 - The management page shows what was saved when it opened. Every *Save* and every button saves that one thing and shows the page again, also with what another manager changed meanwhile. Text typed in another field without saving it is gone then.
 - Disabling an account at Microsoft only holds at the next login. Block that person under *Manage* as well.

@@ -40,6 +40,8 @@ func Read(ctx context.Context, host string) ([]Panel, error)
 
 The hardware products 7, 8 and 26 have the software products 1000, 1002 and 1003, with the same unique id. The console sends live values only to a software panel that has functions assigned. If it has none, `Configured` is false, the page says so, and the bridge does not announce that panel. The console stores a row in its database for every new panel that announces itself, and we want to cause as few writes there as possible.
 
+On the website of the console the panels stand under a node of this program, `7FFF:4157:0001` with the name *Axumweb*. The original Windows program has `0001:03E9:0001`, *Surface software*. The console asks for the parent of a panel only once, so panels that it knew before stay under the old one until somebody refreshes them on that website.
+
 `Labels` come from the software panel if it is configured, otherwise from the hardware panel. `Title` is made from the module numbers of a fader panel, otherwise it is the name of the hardware panel, or its kind and unique id if it has no name. A space in a label may become a line break on the page. If the console's database misses a table or column that the query needs, the log says that its software is too old.
 
 `Top` is the console setting "Fader top level". It is 10 minus `global_config.level_reserve`, which is 0 or 10. The marks next to the fader depend on it: 0, 5, 10, 15, 20, 30, 40, 50, 60, 70, ∞ below 0 dB, or the same marks 10 dB higher.
