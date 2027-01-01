@@ -335,6 +335,16 @@ type session struct {
 	stop   func() // ends Run and waits for it
 }
 
+// unconnected returns a bridge without a connection: the test gives it the messages and the time.
+func unconnected(t *testing.T) *Bridge {
+	t.Helper()
+	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func connect(t *testing.T, c *console, change func(*Bridge)) *session {
 	t.Helper()
 	log := &logBuffer{}

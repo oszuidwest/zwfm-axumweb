@@ -177,10 +177,7 @@ func TestNoAddress(t *testing.T) {
 // counts from its first message, not from the start of the connection.
 func TestNoAddressCountsFromContact(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	const contact = 8
@@ -206,10 +203,7 @@ func TestNoAddressCountsFromContact(t *testing.T) {
 // the last one is old when the last panel gets its address.
 func TestSilenceCountsFromAddress(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.contact, b.heard, b.asking, b.engine = true, true, start, start, start
 	at := func(second int) time.Time { return start.Add(time.Duration(second) * time.Second) }
@@ -236,10 +230,7 @@ func TestSilenceCountsFromAddress(t *testing.T) {
 // The address server takes an address back when another node has it.
 func TestWithdrawnAddress(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	now := time.Now()
 	b.connected, b.heard, b.asking = true, now, now
 	for i, n := range b.nodes {
@@ -264,10 +255,7 @@ func TestWithdrawnAddress(t *testing.T) {
 // a value, also not after that sensor was operated. A value that does not fit is refused.
 func TestNoSensorValueOnRequest(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	monitor := b.nodes[slices.IndexFunc(b.nodes, func(n *node) bool { return n.Identity == monitor1 })]
 	const knob, button = 1081, 1024
 	if _, err := monitor.operation(knob, 700); err == nil {
@@ -304,10 +292,7 @@ func TestNoSensorValueOnRequest(t *testing.T) {
 // silence of the engine.
 func TestAsksAgainWhileEngineIsSilent(t *testing.T) {
 	t.Parallel()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := unconnected(t)
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	b.handle(announcement(mambanet.Identity{Manufacturer: 1, Product: 13, Unique: 1}, mambanet.ServiceValid|mambanet.ServiceEngine), start)
@@ -457,6 +442,115 @@ func TestReleaseAfterLostConnection(t *testing.T) {
 				t.Error("still pending")
 			}
 		})
+	}
+}
+
+// After a short silence the engine can repeat an old message before it has loaded the
+// panel. It ignores a release at that moment, and a second one could switch the button on.
+func TestOldMessageBeforeLoading(t *testing.T) {
+	t.Parallel()
+	for name, loaded := range map[string]time.Duration{
+		"soon": 3 * time.Second,
+		"value known, limit over at the next tick": 11 * time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			const button = 1044
+			b := unconnected(t)
+			start := time.Now()
+			b.connected, b.missing = true, start.Add(-time.Minute)
+			for i, n := range b.nodes {
+				b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
+			}
+			n := b.nodes[0]
+			n.pressed[button] = true
+			// The console takes the address and gives it back before the next tick.
+			b.handle(broadcast(1, mambanet.AddressMessage{Identity: n.Identity, Action: mambanet.AddressAssign}), start)
+			b.handle(assignment(n.Identity, 8), start)
+			release, err := n.operation(button, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			on := (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(1, 1))
+			for _, step := range []struct {
+				name  string
+				after time.Duration
+				heard bool
+				want  int
+			}{
+				{"old message", time.Second, true, 0},
+				{"silent again", 3 * time.Second, false, 0},
+				{"loaded", loaded, true, 1},
+				{"later", loaded + time.Second, true, 0},
+			} {
+				now := start.Add(step.after)
+				if step.heard {
+					b.handle(on, now)
+				}
+				if err := b.tick(now); err != nil {
+					t.Fatal(err)
+				}
+				releases := 0
+				for _, m := range b.outgoing() {
+					if slices.Equal(m.Data, release.Data) {
+						releases++
+					}
+				}
+				if releases != step.want {
+					t.Errorf("%s: %d releases, want %d", step.name, releases, step.want)
+				}
+			}
+		})
+	}
+}
+
+// When another panel loses its address, nothing can be operated any more. The console is still
+// there, so the button is released at once and not again later, whatever its lamp shows.
+func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
+	t.Parallel()
+	const button = 1060
+	b := unconnected(t)
+	start := time.Now()
+	b.connected, b.missing = true, start.Add(-time.Minute)
+	for i, n := range b.nodes {
+		b.handle(assignment(n.Identity, uint32(8+i)), b.missing)
+	}
+	lamp := func(on uint32) mambanet.Message {
+		return (&console{t: t}).object(&fakeNode{address: 8}, button, mambanet.SetActuator, mambanet.StateValue(on, 1))
+	}
+	b.handle(lamp(0), start)
+	if err := b.Sensor(1, button, 1); err != nil {
+		t.Fatal(err)
+	}
+	release, err := b.nodes[0].operation(button, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	releases := func() (count int) {
+		for _, m := range b.outgoing() {
+			if slices.Equal(m.Data, release.Data) {
+				count++
+			}
+		}
+		return count
+	}
+	b.handle(broadcast(1, mambanet.AddressMessage{Identity: monitor1, Action: mambanet.AddressAssign}), start)
+	if got := releases(); got != 1 {
+		t.Errorf("%d releases when the other panel lost its address, want 1", got)
+	}
+	if err := b.Sensor(1, button, 0); err == nil {
+		t.Error("still operating while a panel has no address")
+	}
+	b.handle(assignment(monitor1, 9), start)
+	for second := range 12 {
+		now := start.Add(time.Duration(second) * time.Second)
+		b.handle(lamp(1), now)
+		if err := b.tick(now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := releases(); got != 0 {
+		t.Errorf("%d more releases later, want 0", got)
 	}
 }
 
@@ -672,10 +766,7 @@ func TestSilence(t *testing.T) {
 		{"no engine, others every 30 seconds", map[int]mambanet.Message{3: other, 33: other}, 98},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-			if err != nil {
-				t.Fatal(err)
-			}
+			b := unconnected(t)
 			start := time.Now()
 			b.connected, b.heard = true, start
 			for second := range 200 {

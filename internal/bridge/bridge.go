@@ -43,6 +43,10 @@ type limits struct {
 	// that no address means that the address server is not there. It does not come
 	// back by itself when only the gateway has restarted.
 	address time.Duration
+	// load: how long a held button waits for its release, once all panels have an
+	// address. While the engine is loading a panel it can repeat an old value, and it
+	// ignores what we send.
+	load time.Duration
 	// release: how long a button that was pressed when the connection was lost
 	// waits for its value, once all panels have an address. Loading follows at once,
 	// but not for a panel that has lost its functions.
@@ -92,8 +96,9 @@ func newParent() *mambanet.Node {
 type node struct {
 	mambanet.Node
 	panel Panel
-	// ready tells that the engine has loaded this panel. Until then it ignores
-	// everything the panel sends, also when the address is already valid.
+	// ready tells that the engine has sent a value since the panel got its address.
+	// Until it has loaded the panel it ignores everything the panel sends. After a
+	// short silence the value can be an old one, see limits.load.
 	ready   bool
 	values  map[uint16]any
 	faders  map[uint16]int  // newest position that still has to be sent
@@ -175,7 +180,7 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 	b := &Bridge{
 		address: config.Address, localPort: config.LocalPort, log: logger, wake: make(chan struct{}, 1),
 		retryFirst:  time.Second,
-		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
+		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
 		parent:      newParent(),
 		subscribers: map[*subscriber]bool{},
 	}
@@ -360,7 +365,7 @@ func (b *Bridge) handle(m mambanet.Message, now time.Time) {
 		}
 		b.out = append(b.out, replies...)
 	}
-	b.refresh()
+	b.checkAddresses(now)
 }
 
 // announced looks at the announcement of a node. The gateway never sends our own
@@ -411,6 +416,7 @@ func (b *Bridge) tick(now time.Time) error {
 		}
 	}
 	for _, n := range b.nodes {
+		b.releaseHeld(n, b.heard.Sub(b.missing)) // not in a new silence
 		if now.Sub(b.missing) > b.limits.release {
 			clear(n.held)
 		}
@@ -478,6 +484,10 @@ func (b *Bridge) refresh() {
 	}
 	if addressed {
 		b.warned = false
+	} else { // Nothing can be operated now. A panel that still has its address can be released.
+		for _, n := range b.nodes {
+			b.release(n)
+		}
 	}
 	s := State{Rack: b.connected && addressed && loaded && !b.quiet && b.other.IsZero()}
 	switch {
@@ -522,8 +532,7 @@ func (b *Bridge) known() []Update {
 	return list
 }
 
-// actuator receives a value from the console. The first one after registering
-// shows that the engine has loaded the panel.
+// actuator receives a value from the console.
 func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 	n.ready = true
 	if panel.Hidden(n.panel.Kind, number) {
@@ -538,12 +547,8 @@ func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 		value = 1.0
 	}
 	n.values[number] = value
-	if n.held[number] {
+	if value == 0.0 {
 		delete(n.held, number)
-		if value != 0.0 {
-			b.log.Info("releasing a button that was held when the connection was lost", "panel", n.panel.N, "object", number)
-			b.send(n, number, 0)
-		}
 	}
 	if b.state.Rack {
 		b.publish([]Update{{n.panel.N, number, value}})
@@ -572,12 +577,25 @@ func decode(v mambanet.Value) (any, error) {
 // long press and switches an on/off button (engine.c:2035-2050), so after a restart
 // of the engine it can put a module on air. A button that was pressed when the
 // connection was lost is therefore released only when the engine says that this
-// button is still on (see actuator). Then the release can switch it off, never on.
+// button is still on (see releaseHeld). Then the release switches it off, unless
+// somebody presses that button on the console at the same moment.
 func (b *Bridge) release(n *node) {
 	for _, number := range slices.Sorted(maps.Keys(n.pressed)) {
 		b.send(n, number, 0)
 	}
 	clear(n.pressed)
+}
+
+// releaseHeld releases the buttons that were held when the connection was lost and are
+// still on. addressed is how long after the last address we heard from the console.
+func (b *Bridge) releaseHeld(n *node, addressed time.Duration) {
+	for _, number := range slices.Sorted(maps.Keys(n.held)) {
+		if n.values[number] != nil && addressed > b.limits.load {
+			delete(n.held, number)
+			b.log.Info("releasing a button that was held when the connection was lost", "panel", n.panel.N, "object", number)
+			b.send(n, number, 0)
+		}
+	}
 }
 
 func (b *Bridge) send(n *node, number uint16, value int) {
