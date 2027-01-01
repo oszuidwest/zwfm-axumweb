@@ -27,9 +27,6 @@ var embedded embed.FS // static is served as it is, the program fills in the pag
 // statusLogin closes the connection of somebody who is not logged in, or no longer.
 const statusLogin websocket.StatusCode = 4401
 
-// Labels holds the button texts by panel number and object.
-type Labels map[int]map[uint16]string
-
 type key struct {
 	panel  int
 	object uint16
@@ -76,19 +73,18 @@ type (
 type source struct {
 	surface bridge.Surface
 	kinds   map[int]string // panel number to kind
-	labels  Labels
-	hello   []any // panels and labels, the first messages for every browser
+	hello   []any          // panels and labels, the first messages for every browser
 }
 
-func newSource(surface bridge.Surface, labels Labels) *source {
+func newSource(surface bridge.Surface) *source {
 	panels := surface.Panels()
 	if panels == nil {
 		panels = []bridge.Panel{} // the page expects a list, not null
 	}
-	src := &source{surface: surface, kinds: map[int]string{}, labels: labels, hello: []any{plainMessage{"panels", panels}}}
+	src := &source{surface: surface, kinds: map[int]string{}, hello: []any{plainMessage{"panels", panels}}}
 	for _, p := range panels {
 		src.kinds[p.N] = p.Kind
-		for object, text := range labels[p.N] {
+		for object, text := range p.Labels {
 			if !panel.Hidden(p.Kind, object) {
 				src.hello = append(src.hello, valueMessage{"label", p.N, object, text})
 			}
@@ -137,11 +133,11 @@ type Server struct {
 }
 
 // New prepares the server. gate decides who gets in and who may operate.
-func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Logger) *Server {
+func New(surface bridge.Surface, gate *access.Gate, log *slog.Logger) *Server {
 	s := &Server{
 		gate:       gate,
 		log:        log,
-		source:     newSource(surface, labels),
+		source:     newSource(surface),
 		flushEvery: 50 * time.Millisecond,
 		writeWait:  5 * time.Second,
 		pingEvery:  4 * time.Second,
@@ -159,8 +155,8 @@ func New(surface bridge.Surface, gate *access.Gate, labels Labels, log *slog.Log
 // Use switches to another surface. Connected browsers stay connected and get the
 // new panels, labels and values. Operating ends, because a button on the page may
 // do something else from now on.
-func (s *Server) Use(surface bridge.Surface, labels Labels) {
-	src := newSource(surface, labels)
+func (s *Server) Use(surface bridge.Surface) {
+	src := newSource(surface)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.setOperator(nil, "changed") // releases through the old surface

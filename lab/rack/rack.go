@@ -18,20 +18,22 @@ import (
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
+	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
 // Options sets up the console. The zero value is four fader panels, a monitor panel and a
 // meter panel on a free port of 127.0.0.1, with the times of the real console.
 type Options struct {
-	Addr        string        // UDP, default 127.0.0.1:0
-	Panels      []Panel       // default Panels(4, true, true)
-	Demo        bool          // levels, faders, on/off and a name change by themselves
-	Top         int           // level at the top of the faders in dB: 0 or 10
-	NoHardware  bool          // hardware panels are off: the console asks for knob positions
-	NodeTimeout time.Duration // a silent node counts as gone after this, default 110 s
-	RequestHold time.Duration // repeated address requests are ignored this long, default 5 s
-	RepeatEvery time.Duration // unconfirmed messages are repeated this often, default 1 s
-	Log         func(Event)   // called for every event; must not call the Rack
+	Addr        string           // UDP, default 127.0.0.1:0
+	Panels      []discover.Panel // default Panels(4, true, true); install fills in what is missing
+	Demo        bool             // levels, faders, on/off and a name change by themselves
+	Top         int              // level at the top of the faders in dB: 0 or 10
+	NoHardware  bool             // hardware panels are off: the console asks for knob positions
+	NodeTimeout time.Duration    // a silent node counts as gone after this, default 110 s
+	RequestHold time.Duration    // repeated address requests are ignored this long, default 5 s
+	RepeatEvery time.Duration    // unconfirmed messages are repeated this often, default 1 s
+	Log         func(Event)      // called for every event; must not call the Rack
 }
 
 // Event is something that happened. Error is set for everything the real console rejects or
@@ -136,10 +138,10 @@ func (r *Rack) install() error {
 		if p.Firmware == 0 {
 			p.Firmware = firmware
 		}
-		id := mambanet.Identity{Manufacturer: 1, Product: products[p.Kind], Unique: p.Unique}
-		objects := objectsOf(id.Product, p.Firmware)
+		kind, ok := panel.Lookup(p.Kind, p.Firmware)
+		id := mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique}
 		switch {
-		case objects == nil:
+		case !ok:
 			return fmt.Errorf("panel %d: no table for kind %q with firmware %d", i+1, p.Kind, p.Firmware)
 		case p.Unique == 0 || r.database[id] != nil:
 			return fmt.Errorf("panel %d: unique id %d is zero or used twice", i+1, p.Unique)
@@ -154,7 +156,7 @@ func (r *Rack) install() error {
 		}
 		rec.name = p.Name
 		rec.address = uint32(0x20 + i)
-		for n := range objects {
+		for n := range kind.Objects {
 			number := uint16(1024 + n)
 			f := functionOf(p.Kind, first, number)
 			if f.kind == none {
@@ -209,7 +211,7 @@ func (r *Rack) Addr() string {
 }
 
 // Panels returns what the console's database knows about its panels.
-func (r *Rack) Panels() []Panel {
+func (r *Rack) Panels() []discover.Panel {
 	list := slices.Clone(r.opt.Panels) // does not change after Start
 	for i := range list {
 		list[i].Labels = maps.Clone(list[i].Labels)

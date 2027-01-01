@@ -53,11 +53,7 @@ func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
 func runOn(t *testing.T, r *rack.Rack, config Config, engine time.Duration) *session {
 	t.Helper()
 	config.Address = r.Addr()
-	for _, p := range r.Panels() {
-		config.Panels = append(config.Panels, PanelConfig{
-			Kind: p.Kind, Unique: p.Unique, Firmware: p.Firmware, Title: p.Title, Name: p.Name, Configured: p.Configured,
-		})
-	}
+	config.Panels = r.Panels()
 	log := &logBuffer{}
 	b, err := New(config, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
@@ -28,7 +29,7 @@ func main() {
 
 	panels := rack.Panels(*faders, *monitor, *meter)
 	if *bare {
-		panels = append(panels, rack.Panel{Kind: "fader", Unique: 150})
+		panels = append(panels, discover.Panel{Kind: "fader", Unique: 150})
 	}
 	for i := range panels {
 		if panels[i].Kind != "meter" {

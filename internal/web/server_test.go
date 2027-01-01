@@ -38,6 +38,7 @@ type fakeSurface struct {
 	mu         sync.Mutex
 	state      bridge.State
 	values     []bridge.Update
+	labels     map[int]map[uint16]string // per panel number
 	subs       map[int]func(bridge.State, []bridge.Update)
 	nextSub    int
 	operations []operation
@@ -45,9 +46,9 @@ type fakeSurface struct {
 
 func (f *fakeSurface) Panels() []bridge.Panel {
 	return []bridge.Panel{
-		{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10},
-		{N: 2, Kind: "monitor", Title: "Monitor"},
-		{N: 3, Kind: "meter", Title: "Meters", Configured: true},
+		{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10, Labels: f.labels[1]},
+		{N: 2, Kind: "monitor", Title: "Monitor", Labels: f.labels[2]},
+		{N: 3, Kind: "meter", Title: "Meters", Configured: true, Labels: f.labels[3]},
 	}
 }
 
@@ -100,13 +101,13 @@ type env struct {
 	log     *bytes.Buffer // read only after Close
 }
 
-func start(t *testing.T, labels Labels, values ...bridge.Update) *env {
+func start(t *testing.T, labels map[int]map[uint16]string, values ...bridge.Update) *env {
 	t.Helper()
 	e := &env{
-		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, subs: map[int]func(bridge.State, []bridge.Update){}},
+		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, labels: labels, subs: map[int]func(bridge.State, []bridge.Update){}},
 		log:     &bytes.Buffer{},
 	}
-	e.Server = New(e.surface, access.NewDemo(), labels, slog.New(slog.NewTextHandler(e.log, nil)))
+	e.Server = New(e.surface, access.NewDemo(), slog.New(slog.NewTextHandler(e.log, nil)))
 	h := httptest.NewServer(e.Server)
 	t.Cleanup(h.Close)
 	t.Cleanup(e.Close)
@@ -234,7 +235,7 @@ func (e *env) eventually(t *testing.T, limit time.Duration, want []operation) {
 
 func TestFirstMessages(t *testing.T) {
 	t.Parallel()
-	labels := Labels{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 3: {1055: "module"}, 9: {1024: "unknown panel"}}
+	labels := map[int]map[uint16]string{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 3: {1055: "module"}}
 	e := start(t, labels,
 		bridge.Update{Panel: 1, Object: 1104, Value: 512.0},
 		bridge.Update{Panel: 1, Object: 1024, Value: "PRESENT."},
@@ -309,7 +310,7 @@ func TestViewModeSendsNothingToTheConsole(t *testing.T) {
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
 	w := NewWaiting()
-	s := New(w, access.NewDemo(), nil, slog.New(slog.DiscardHandler))
+	s := New(w, access.NewDemo(), slog.New(slog.DiscardHandler))
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)
@@ -326,9 +327,10 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	surface := &fakeSurface{
 		state:  bridge.State{Rack: true},
 		values: []bridge.Update{{Panel: 1, Object: 1104, Value: 512.0}},
+		labels: map[int]map[uint16]string{1: {1056: "PFL"}},
 		subs:   map[int]func(bridge.State, []bridge.Update){},
 	}
-	s.Use(surface, Labels{1: {1056: "PFL"}})
+	s.Use(surface)
 	w.Report("late") // the old surface must not be heard any more
 	b.until("value", func(m message) bool { return m.T == "set" && m.V == 512.0 })
 
@@ -356,7 +358,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 
 	// The panels change while button 1040 is held.
 	next := &fakeSurface{subs: map[int]func(bridge.State, []bridge.Update){}}
-	s.Use(next, nil)
+	s.Use(next)
 	(&env{surface: surface}).eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "changed" })
 	b.sensor(1, 1040, 1)              // a repeat that was on its way

@@ -49,7 +49,7 @@ func open(t *testing.T) *station {
 	log := slog.New(slog.DiscardHandler)
 	gate := access.New(access.Config{Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: login.URL}, store, log)
 	surface := &fakeSurface{state: bridge.State{Rack: true}, subs: map[int]func(bridge.State, []bridge.Update){}}
-	s := New(surface, gate, nil, log)
+	s := New(surface, gate, log)
 	h := httptest.NewServer(s)
 	t.Cleanup(h.Close)
 	t.Cleanup(s.Close)

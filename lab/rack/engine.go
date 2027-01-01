@@ -80,7 +80,7 @@ type node struct {
 	rec      *record
 	firmware int // -1 until known, and so is count
 	count    int
-	objects  []object // the console's table
+	objects  []mambanet.Object // the console's table
 	rejected bool
 	ready    bool
 	learned  int                  // the learner has asked for this many objects
@@ -345,7 +345,7 @@ func (r *Rack) load(n *node) {
 	if r.opt.NoHardware {
 		for i, o := range n.objects {
 			number := uint16(1024 + i)
-			if n.rec.functions[number].kind != none && o.sensor != mambanet.NoData {
+			if n.rec.functions[number].kind != none && o.Sensor.Type != mambanet.NoData {
 				r.send(engine, n.address, mambanet.ObjectMessage{Number: number, Action: getSensor}, true)
 			}
 		}
@@ -434,8 +434,8 @@ func (r *Rack) toStation(s *station, m mambanet.Message, o mambanet.ObjectMessag
 			return
 		}
 		if i := int(o.Number) - 1024; i >= 0 && i < len(n.objects) {
-			if want := n.objects[i]; o.Type != want.actuator || len(o.Data) != int(want.actuatorSize) {
-				r.event(true, "%08X confirmed object %d with type %d and %d bytes, want type %d and %d bytes", m.From, o.Number, o.Type, len(o.Data), want.actuator, want.actuatorSize)
+			if want := n.objects[i].Actuator; o.Type != want.Type || len(o.Data) != want.Size {
+				r.event(true, "%08X confirmed object %d with type %d and %d bytes, want type %d and %d bytes", m.From, o.Number, o.Type, len(o.Data), want.Type, want.Size)
 			}
 		}
 	case getInfo, getSensor, getActuator, setActuator:
@@ -450,9 +450,6 @@ func (r *Rack) infoAnswer(n *node, o mambanet.ObjectMessage) {
 	if i < 0 || i >= len(n.objects) || o.Type != mambanet.Info {
 		r.event(true, "%08X sent object information of type %d for object %d", n.address, o.Type, o.Number)
 		return
-	}
-	for _, wrong := range checkInfo(n.objects[i], o.Data) {
-		r.event(true, "%08X object %d: %s", n.address, o.Number, wrong)
 	}
 	r.learn(n)
 }
@@ -503,20 +500,20 @@ func (r *Rack) sensorChanged(m mambanet.Message, o mambanet.ObjectMessage) {
 // checkSensor reports a value the console would not accept from this object.
 func (r *Rack) checkSensor(n *node, o mambanet.ObjectMessage) bool {
 	i := int(o.Number) - 1024
-	if i < 0 || i >= len(n.objects) || n.objects[i].sensor == mambanet.NoData {
+	if i < 0 || i >= len(n.objects) || n.objects[i].Sensor.Type == mambanet.NoData {
 		r.event(true, "%08X: object %d cannot be operated", n.address, o.Number)
 		return false
 	}
-	want := n.objects[i]
-	if o.Type != want.sensor || len(o.Data) != int(want.sensorSize) {
-		r.event(true, "%08X object %d: type %d with %d bytes, want type %d with %d bytes", n.address, o.Number, o.Type, len(o.Data), want.sensor, want.sensorSize)
+	want := n.objects[i].Sensor
+	if o.Type != want.Type || len(o.Data) != want.Size {
+		r.event(true, "%08X object %d: type %d with %d bytes, want type %d with %d bytes", n.address, o.Number, o.Type, len(o.Data), want.Type, want.Size)
 		return false
 	}
-	if want.sensor == mambanet.Octets {
+	if want.Type == mambanet.Octets {
 		return true
 	}
-	if v := limit(o.Type, o.Data); v < want.sensorMin || v > want.sensorMax {
-		r.event(true, "%08X object %d: %v is outside %v to %v", n.address, o.Number, v, want.sensorMin, want.sensorMax)
+	if v, _ := o.Value.Number(); v < want.Min || v > want.Max {
+		r.event(true, "%08X object %d: %v is outside %v to %v", n.address, o.Number, v, want.Min, want.Max)
 		return false
 	}
 	return true

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 )
 
 const engineAddress = 2
@@ -321,7 +322,7 @@ func (v *viewer) now() State {
 	return v.state
 }
 
-var testPanels = []PanelConfig{
+var testPanels = []discover.Panel{
 	{Kind: "fader", Unique: 31, Firmware: 2, Title: "Modules 1-4", Name: "Desk left", Configured: true, Top: 10},
 	{Kind: "monitor", Unique: 32, Firmware: 2, Title: "Monitor", Configured: true},
 	{Kind: "fader", Unique: 33, Firmware: 2, Title: "Modules 5-8"},

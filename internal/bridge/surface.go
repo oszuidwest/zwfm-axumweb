@@ -11,6 +11,8 @@ type Panel struct {
 	Title      string `json:"title"`
 	Configured bool   `json:"configured"`
 	Top        int    `json:"top"` // level at the top of the faders in dB: 0 or 10
+
+	Labels map[uint16]string `json:"-"` // button text per object; the browser gets these one by one
 }
 
 // Update is a value the console sent for one object. Value is a float64 or a string.

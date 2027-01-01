@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
@@ -64,22 +65,9 @@ type Config struct {
 	// for every address and port that sends something, never frees it if no node got
 	// an address there, and crashes when there is no place left (if_udp.c:285-296).
 	LocalPort int
-	Panels    []PanelConfig
-}
-
-// PanelConfig is one software panel. The console keeps its assignments per kind,
-// unique id and firmware version, so these must be the ones known to the console.
-type PanelConfig struct {
-	Kind     string // "fader", "monitor" or "meter"
-	Unique   uint16 // unique id, the same as that of the hardware panel
-	Firmware byte   // major version
-	Title    string // for the page
-	// Name is the name of the software panel in the database of the console. The
-	// address server asks for it and stores the answer (ap/address/main.c:206-235),
-	// so another name would overwrite the one the station chose.
-	Name       string
-	Configured bool // the console has functions assigned to it
-	Top        int  // only passed on in Panel
+	// Panels are the software panels to be. The console keeps its assignments per kind,
+	// unique id and firmware version, so these must be the ones known to the console.
+	Panels []discover.Panel
 }
 
 // parentIdentity is the node the website of the console shows the panels under.
@@ -215,12 +203,15 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 	return b, nil
 }
 
-func newNode(number int, p PanelConfig, kind panel.Kind) *node {
+func newNode(number int, p discover.Panel, kind panel.Kind) *node {
 	return &node{
-		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top},
+		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top, Labels: p.Labels},
 		values: map[uint16]any{}, faders: map[uint16]int{}, pressed: map[uint16]bool{}, held: map[uint16]bool{},
 		Identity: mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique},
-		Parent:   parentIdentity, Description: kind.Description, Name: cmp.Or(p.Name, p.Title),
+		// The address server asks for the name and stores the answer (ap/address/main.c:206-235),
+		// so another one than in its database would overwrite the one the station chose.
+		Name:   cmp.Or(p.Name, p.Title),
+		Parent: parentIdentity, Description: kind.Description,
 		Firmware: p.Firmware, Objects: kind.Objects,
 	}
 }

@@ -17,10 +17,6 @@ func startDemo() (*rack.Rack, readPanels, error) {
 		return nil, nil, err
 	}
 	return console, func(context.Context, string) ([]discover.Panel, error) {
-		var list []discover.Panel
-		for _, p := range console.Panels() {
-			list = append(list, discover.Panel(p))
-		}
-		return list, nil
+		return console.Panels(), nil
 	}, nil
 }

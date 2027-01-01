@@ -103,20 +103,11 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 }
 
 // open prepares the connection. Nothing is sent yet.
-func open(cfg config, address string, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, web.Labels, error) {
+func open(cfg config, address string, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, error) {
 	if _, _, err := net.SplitHostPort(address); err != nil {
 		address = net.JoinHostPort(address, gatewayPort)
 	}
-	labels := web.Labels{}
-	settings := bridge.Config{Address: address, LocalPort: cfg.localPort}
-	for i, p := range panels {
-		labels[i+1] = p.Labels // the bridge numbers the panels in this order
-		settings.Panels = append(settings.Panels, bridge.PanelConfig{
-			Kind: p.Kind, Unique: p.Unique, Firmware: p.Firmware, Name: p.Name, Title: p.Title, Configured: p.Configured, Top: p.Top,
-		})
-	}
-	console, err := bridge.New(settings, log)
-	return console, labels, err
+	return bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: panels}, log)
 }
 
 // start connects with the console. stop waits until the connection is closed.
@@ -155,10 +146,9 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 			problem, err = "no-panels", errors.New("no software panel has functions assigned")
 		} else if err == nil && changed && (console == nil || !console.Pending()) {
 			var next *bridge.Bridge
-			var labels web.Labels
-			if next, labels, err = open(cfg, address, all, log); err == nil {
+			if next, err = open(cfg, address, all, log); err == nil {
 				// Nobody can operate next before it is connected, so also not halfway.
-				server.Use(next, labels)
+				server.Use(next)
 				if stop != nil {
 					log.Info("the panels on the console changed, connecting again")
 					stop() // first, because the local UDP port is always the same
@@ -220,7 +210,7 @@ func followAddress(ctx context.Context, cfg config, console func() string, read 
 			return stop
 		}
 		log.Info("another address for the console", "console", console())
-		server.Use(waiting, nil) // releases pressed buttons, so before disconnecting
+		server.Use(waiting) // releases pressed buttons, so before disconnecting
 		if stop != nil {
 			stop()
 		}
@@ -234,7 +224,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	defer cancel()
 
 	waiting := web.NewWaiting()
-	server := web.New(waiting, gate, nil, log)
+	server := web.New(waiting, gate, log)
 	server.StateKey = cfg.state
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)

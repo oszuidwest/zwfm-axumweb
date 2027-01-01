@@ -49,7 +49,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case !p.Configured:
 			case p.Kind == "fader":
-				answer.Strips = append(answer.Strips, strips(p, values, src.labels[p.N])...)
+				answer.Strips = append(answer.Strips, strips(p, values)...)
 			case p.Kind == "meter":
 				for object := uint16(1041); object <= 1048; object++ {
 					var light *bool
@@ -66,7 +66,7 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 }
 
 // strips reads the four strips of a fader panel.
-func strips(p bridge.Panel, values map[key]any, labels map[uint16]string) []stripState {
+func strips(p bridge.Panel, values map[key]any) []stripState {
 	list := make([]stripState, 4)
 	for i := range list {
 		object := func(first int) key { return key{p.N, uint16(first + i)} }
@@ -80,8 +80,8 @@ func strips(p bridge.Panel, values map[key]any, labels map[uint16]string) []stri
 			strip.Open = new(position >= float64(35-p.Top/2))
 		}
 		for first := 1040; first < 1072; first += 4 {
-			if button := object(first); values[button] == 1.0 && labels[button.object] != "" {
-				strip.On = append(strip.On, labels[button.object])
+			if button := object(first); values[button] == 1.0 && p.Labels[button.object] != "" {
+				strip.On = append(strip.On, p.Labels[button.object])
 			}
 		}
 	}

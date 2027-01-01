@@ -357,16 +357,13 @@ func TestAddressChanges(t *testing.T) {
 // Another program sees on /state that a microphone opens, with the red light.
 func TestStateOfTheConsole(t *testing.T) {
 	t.Parallel()
-	panels := append(rack.Panels(1, false, true), rack.Panel{Kind: "fader", Unique: 150}) // the last one is not set up
+	panels := append(rack.Panels(1, false, true), discover.Panel{Kind: "fader", Unique: 150}) // the last one is not set up
 	console, err := rack.Start(context.Background(), rack.Options{Panels: panels, RequestHold: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer console.Close()
-	db := &database{}
-	for _, p := range console.Panels() {
-		db.panels = append(db.panels, discover.Panel(p))
-	}
+	db := &database{panels: console.Panels()}
 	b, stop := begin(t, config{state: "key", refreshEvery: time.Minute}, console.Addr, db, io.Discard)
 	defer stop()
 	b.wait("the console", func(m message) bool { return m["t"] == "status" && m["rack"] == true })

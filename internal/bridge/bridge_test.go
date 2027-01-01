@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 )
 
 var (
@@ -864,7 +866,7 @@ func TestNothingSetUpOnTheConsole(t *testing.T) {
 func TestNew(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.DiscardHandler)
-	b, err := New(Config{Address: "console:34848", Panels: append([]PanelConfig{
+	b, err := New(Config{Address: "console:34848", Panels: append([]discover.Panel{
 		{Kind: "meter", Unique: 5, Firmware: 6, Title: "Older", Configured: true},
 		{Kind: "fader", Unique: 6, Firmware: 3, Title: "Newer", Configured: true},
 	}, testPanels...)}, logger)
@@ -876,7 +878,7 @@ func TestNew(t *testing.T) {
 		{N: 4, Kind: "monitor", Title: "Monitor", Configured: true},
 		{N: 5, Kind: "fader", Title: "Modules 5-8"},
 	}
-	if got := b.Panels(); !slices.Equal(got, want) {
+	if got := b.Panels(); !reflect.DeepEqual(got, want) {
 		t.Errorf("panels %v, want %v", got, want)
 	}
 	if len(b.nodes) != 2 {
@@ -887,8 +889,8 @@ func TestNew(t *testing.T) {
 	}
 	for name, c := range map[string]Config{
 		"no address":     {Panels: testPanels},
-		"no unique id":   {Address: "a:1", Panels: []PanelConfig{{Kind: "fader", Firmware: 2, Configured: true}}},
-		"the same twice": {Address: "a:1", Panels: []PanelConfig{testPanels[0], testPanels[0]}},
+		"no unique id":   {Address: "a:1", Panels: []discover.Panel{{Kind: "fader", Firmware: 2, Configured: true}}},
+		"the same twice": {Address: "a:1", Panels: []discover.Panel{testPanels[0], testPanels[0]}},
 	} {
 		if _, err := New(c, logger); err == nil {
 			t.Errorf("%s: accepted", name)
