@@ -499,7 +499,7 @@ const parts = {
     let reply = () => [];
     const MONITOR = { n: 2, kind: "monitor", title: "Monitor", configured: true };
     const mock = new Mock([me({ name: "Tom", role: "operate" }), { t: "panels", v: [FADERS, MONITOR] }, label(1048, "PFL"), people(tom), status(), set(1104, 700), set(1081, 500, 2)], msg => reply(msg));
-    const p = await open("", { mock });
+    const p = await open("", { mock, clock: true });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(80); };
     const tags = () => p.evaluate(() => [...document.querySelectorAll("[data-by]")].map(e => [e.getAttribute("aria-label") || e.className, e.dataset.by]));
     const eva = person("Eva", true), lisa = person("Lisa <b>");
@@ -517,11 +517,12 @@ const parts = {
     const FADER = "fader-cap", PFL = "PFL, strip 1";
     await send(touch(1108), set(1104, 600));
     check("a held fader has the name on its knob", same(await tags(), [[FADER, "Eva"]]), await tags());
-    for (let i = 0; i < 3; i++) { await p.waitForTimeout(450); await send(touch(1108)); }
-    check("and keeps it as long as it is held", same(await tags(), [[FADER, "Eva"]]), await tags());
+    await p.clock.runFor(500); await send(touch(1108));
+    await p.clock.runFor(600);                  // past the first touch, within a second of the repeat
+    check("the repeat keeps the name on the fader", same(await tags(), [[FADER, "Eva"]]), await tags());
     await p.shot("touch-1440");
-    await p.waitForTimeout(1100);
-    check("and is gone then", same(await tags(), []), await tags());
+    await p.clock.runFor(500);
+    check("and it goes a second after the repeat", same(await tags(), []), await tags());
     await send(touch(1048), touch(1032), touch(1024, 9));
     check("a tap and a turn show for a moment, an unknown panel is no problem", same((await tags()).map(q => q[1]), ["Eva", "Eva"]) && (await tags()).some(q => q[0] === PFL), await tags());
     await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048));
@@ -530,7 +531,7 @@ const parts = {
     check("somebody else takes over and presses the same button: the new name", same((await tags()).map(q => q[1]), ["Lisa"]), await tags());
     await send(people(person("Eva"), tom), touch(1048), status());
     check("a tap just before operating ends: the bar names nobody, the button does", await p.innerText("#status-sub") === "View only" && same((await tags()).map(q => q[1]), ["Eva"]), await tags());
-    await p.waitForTimeout(1100);
+    await p.clock.runFor(1100);
     check("and the name goes", same(await tags(), []), await tags());
 
     await send(people(eva, tom), status({ busy: true }));

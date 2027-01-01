@@ -98,10 +98,10 @@ Program to browser:
 | Message | Meaning |
 | --- | --- |
 | `{"t":"me","name":"Robin","role":"operate","station":"Radio Example","color":"#1f56c8","demo":false}` | first message after connecting, and again when one of these changes: who is looking and with which role, and the name and colour of the station. `demo`: there is no login |
+| `{"t":"people","v":[{"name":"Eva","operating":true,"you":false},{"name":"Robin","operating":false,"you":true}]}` | who has the page open, after `me` and after a change; before a `status` or `notice` about the same change. A person with more than one browser is in the list once. `you`: the person of this browser |
 | `{"t":"panels","v":[{"n":1,"kind":"fader","title":"Modules 1-4","configured":true,"top":0}]}` | the panels, after `me` |
 | `{"t":"label","n":1,"o":1056,"v":"PFL"}` | fixed text of a button, after `panels` |
-| `{"t":"people","v":[{"name":"Eva","operating":true,"you":false}]}` | who has the page open, after `me` and after a change; before a `status` or `notice` about the same change. A person with more than one browser is in the list once. `you`: the person of this browser |
-| `{"t":"status","rack":true,"operating":false,"busy":false,"problem":""}` | after a change; quick changes are combined. `operating`: this browser operates. `busy`: another browser operates. `problem`: empty or a code, see below |
+| `{"t":"status","rack":true,"operating":false,"busy":true,"problem":""}` | after a change; quick changes are combined. `operating`: this browser operates. `busy`: another browser operates. `problem`: empty or a code, see below |
 | `{"t":"set","n":1,"o":1104,"v":512}` | value from the console, a number or a text |
 | `{"t":"touch","n":1,"o":1108,"v":"Eva"}` | to every browser except the one that operates: that person uses this control. It comes again with every repeat of a held button or touched fader. A movement of a fader itself gives none. The page shows the name there for a second |
 | `{"t":"notice","v":"busy"}` | only to the browser it is about: why operating was refused or has ended. A newer notice can replace one that was not sent yet |

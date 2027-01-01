@@ -244,7 +244,7 @@ Axum.TEXTS = {
 
 /* First browser language we have; English otherwise. */
 Axum.language = (navigator.languages || [navigator.language]).map(l => l.slice(0, 2).toLowerCase()).find(l => l in Axum.TEXTS) || "en";
-/* A key like "notice.busy" is the sentence for a code of the program. A code that the page does not know gets
+/* A key like "notice.idle" is the sentence for a code of the program. A code that the page does not know gets
    the general sentence of its kind. */
 Axum.t = (key, values = {}) => {
   const texts = Axum.TEXTS[Axum.language];

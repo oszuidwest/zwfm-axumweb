@@ -86,8 +86,8 @@
   /* Why operating was refused or has ended. */
   const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
-    const text = named("notice." + code);
-    if (state.waiting) answer(code === "busy" ? "" : text);   // busy: the dialog says who it is and offers to take over
+    const text = code === "busy" ? "" : named("notice." + code);   // the dialog already says who operates
+    if (state.waiting) answer(text);
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }

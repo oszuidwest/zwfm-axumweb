@@ -437,10 +437,10 @@ func TestTouches(t *testing.T) {
 	first, second := e.dial(t), e.dial(t)
 	first.mustOperate()
 	first.sensor(1, 1104, 500) // shows by the touch of the fader
-	for _, object := range []uint16{1040, 1040, 1032} {
-		first.sensor(1, object, 1)
-		second.until(fmt.Sprintf("touch of %d", object), func(m message) bool {
-			return m.T == "touch" && m.N == 1 && m.O == object && m.V == "Demo"
+	for _, op := range []operation{{1, 1040, 1}, {1, 1040, 1}, {1, 1040, 0}, {1, 1032, 1}} {
+		first.sensor(op.panel, op.object, op.value)
+		second.until(fmt.Sprintf("touch of %v", op), func(m message) bool {
+			return m.T == "touch" && m.N == op.panel && m.O == op.object && m.V == "Demo"
 		})
 	}
 	first.mustAnswer("operating", true)
