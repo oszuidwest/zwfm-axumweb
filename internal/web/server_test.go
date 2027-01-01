@@ -443,11 +443,12 @@ func TestTouches(t *testing.T) {
 			return m.T == "touch" && m.N == op.panel && m.O == op.object && m.V == "Demo"
 		})
 	}
-	first.mustAnswer("operating", true)
-	for _, m := range slices.Concat(first.seen, second.seen) {
-		if m.T == "touch" && (m.O == 1104 || slices.Contains(first.seen, m)) {
-			t.Errorf("touch that nobody needs, or of the operator itself: %+v", m)
-		}
+	first.mustOperate() // read through the answer after the last operation
+	if slices.ContainsFunc(first.seen, func(m message) bool { return m.T == "touch" }) {
+		t.Error("the operator saw its own touch")
+	}
+	if slices.ContainsFunc(second.seen, func(m message) bool { return m.T == "touch" && m.O == 1104 }) {
+		t.Error("a fader movement sent a touch")
 	}
 }
 

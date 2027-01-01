@@ -496,9 +496,8 @@ const parts = {
     const people = (...v) => ({ t: "people", v });
     const touch = (o, n = 1, v = "Eva") => ({ t: "touch", n, o, v });
     const tom = person("Tom", false, true), long = "Alexandra van der Example-Jansen";
-    let reply = () => [];
     const MONITOR = { n: 2, kind: "monitor", title: "Monitor", configured: true };
-    const mock = new Mock([me({ name: "Tom", role: "operate" }), { t: "panels", v: [FADERS, MONITOR] }, label(1048, "PFL"), people(tom), status(), set(1104, 700), set(1081, 500, 2)], msg => reply(msg));
+    const mock = new Mock([me({ name: tom.name, role: "operate" }), people(tom), { t: "panels", v: [FADERS, MONITOR] }, label(1048, "PFL"), status(), set(1104, 700), set(1081, 500, 2)]);
     const p = await open("", { mock, clock: true });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(80); };
     const tags = () => p.evaluate(() => [...document.querySelectorAll("[data-by]")].map(e => [e.getAttribute("aria-label") || e.className, e.dataset.by]));
@@ -524,7 +523,7 @@ const parts = {
     await p.clock.runFor(500);
     check("and it goes a second after the repeat", same(await tags(), []), await tags());
     await send(touch(1048), touch(1032), touch(1024, 9));
-    check("a tap and a turn show for a moment, an unknown panel is no problem", same((await tags()).map(q => q[1]), ["Eva", "Eva"]) && (await tags()).some(q => q[0] === PFL), await tags());
+    check("a tap and a turn show for a moment, an unknown panel is no problem", same(await tags(), [["Press encoder, strip 1", "Eva"], [PFL, "Eva"]]), await tags());
     await send({ t: "panels", v: [FADERS, MONITOR] }, status({ busy: true }), touch(1048));
     check("the panels are drawn again: the name is there", (await tags()).length === 1, await tags());
     await send(people(person("Eva"), person("Lisa", true), tom), touch(1048, 1, "Lisa"));
@@ -539,7 +538,7 @@ const parts = {
     check("the question says who operates", /^Eva is operating now/.test(await p.innerText("#ask-busy")), await p.innerText("#ask-busy"));
     await send(people(person("Eva"), person("Lisa", true), tom));
     check("somebody else takes over meanwhile: the question and the bar follow", /^Lisa/.test(await p.innerText("#ask-busy")) && await p.innerText("#status-sub") === "Lisa is operating", await p.innerText("#ask-busy"));
-    reply = () => [people(person("Eva"), person("Lisa"), { ...tom, operating: true }), status({ operating: true })];
+    mock.answer = () => [people(person("Eva"), person("Lisa"), { ...tom, operating: true }), status({ operating: true })];
     await p.click("#ask-ok"); await p.waitForTimeout(80);
     check("operating yourself", await p.innerText("#status-sub") === "You are operating the console", await p.innerText("#status-sub"));
     await send(people(eva, tom), status({ busy: true }), notice("taken-over"));
@@ -571,14 +570,15 @@ const parts = {
     await p.context().close();
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
-    const busy = new Mock([me({ role: "operate" }), people(tom), { t: "panels", v: list }, status()], () => [people({ ...tom, operating: true }), status({ operating: true })]);
+    const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
+    const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
     const q = await open("#toon=1,2,3,4,5,6", { mock: busy, viewport: { width: 1366, height: 768 } });
     await q.operate();
     const places = () => q.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) button, #toggles button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
     const alone = await places();
-    busy.send(people(person(long), person("Lisa"), { ...tom, operating: true })); await q.waitForTimeout(150);
+    busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
     const together = await places();
-    busy.send(people({ ...tom, operating: true })); await q.waitForTimeout(150);
+    busy.send(people(operating)); await q.waitForTimeout(150);
     check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone && !q.errors.length, q.errors);
   },
 

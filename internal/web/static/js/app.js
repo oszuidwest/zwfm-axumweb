@@ -240,10 +240,9 @@
   $("ask-form").onsubmit = event => {
     event.preventDefault();
     if (state.waiting) return;
-    answer("");
+    $("ask-error").textContent = "";
     state.asked = state.waiting = true;
-    const sent = link.send({ t: "operate", v: true, takeover: state.busy });
-    if (!sent) answer(t("askOffline"));
+    if (!link.send({ t: "operate", v: true, takeover: state.busy })) return answer(t("askOffline"));
     clearTimeout(answer.timer);
     answer.timer = setTimeout(() => { if (state.waiting) { link.send({ t: "operate", v: false }); answer(t("askSilent")); } }, 5000);
     updateDialog();

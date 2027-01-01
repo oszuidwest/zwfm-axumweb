@@ -23,7 +23,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 .panel h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: bold; }
 .stale-tag { display: none; padding: 0 8px; font-size: 15px; line-height: 26px; border-radius: 4px; background: #a3261e; color: #fff; }
 .plate p { inset: 0; margin: auto; width: 240px; height: 60px; text-align: center; text-wrap: balance; font-size: 17px; line-height: 24px; font-weight: normal; }
-.fbp p { left: 50px; }
+.fbp p { left: var(--cut); }
 .crm p { width: 180px; height: 96px; }
 
 /* Old values: grey and pale, with a tag on every panel */
