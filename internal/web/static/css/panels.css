@@ -84,7 +84,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; overflow-x: auto; 
 .led.on { background: #2cf05a; border-color: #17833a; }
 .led.red.on { background: #ff2b23; border-color: #8f1d18; }
 
-.fader { cursor: ns-resize; }
+.fader, .dial { cursor: ns-resize; }
 .track { position: absolute; inset: 28px auto 28px 0; width: 36px; }
 .carriage { position: absolute; inset: 0; pointer-events: none; transition: transform .1s linear; }
 .fader-cap {                                   /* matt black, hollow for the finger, one thin white line */
@@ -106,7 +106,6 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; overflow-x: auto; 
 }
 .fader.unknown .fader-cap, .dial.unknown .hand { display: none; }
 
-.dial { cursor: ns-resize; }
 .hand { inset: 14px 10px; }
 .hand::before { content: ""; position: absolute; inset: 0; border-radius: 16px; }
 .dial .hand::after { content: ""; position: absolute; left: 15px; top: 4px; width: 2px; height: 9px; background: #f2f2f2; }

@@ -297,6 +297,13 @@ const parts = {
     check("operating, from a fader and not quite level: scrolls and does not touch it", await left() > 100 && !(await p.sent()).length && await p.fader(3) === before, [await left(), await p.sent(), before, await p.fader(3)]);
     await back(); await swipe(FADER, 0, -60);
     check("operating: a fader still moves up", await p.fader(3) > before && await left() === 0, [before, await p.fader(3)]);
+    const was = await p.fader(3), [fx, fy] = await p.at(FADER);
+    await touch("touchStart", [[fx, fy]]); await touch("touchMove", [[fx + 5, fy + 30]]); await p.waitForTimeout(40);
+    const moved = await p.fader(3);
+    for (let i = 1; i <= 6; i++) await touch("touchMove", [[fx - 15 * i, fy + 30]]);
+    await p.waitForTimeout(40);
+    check("a fader follows from the first movement, and then the page does not scroll", moved < was && await p.fader(3) === moved && await left() === 0, [was, moved, await p.fader(3), await left()]);
+    await touch("touchEnd", []);
     await p.clear(); await p.touchscreen.tap(...await p.at(COUGH));
     check("a short tap presses and releases", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
     await p.clear();
@@ -312,6 +319,10 @@ const parts = {
     check("and when another finger swipes", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
     await touch("touchEnd", []); await p.waitForTimeout(40);
     check("the finger lets go: released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(100); await touch("touchStart", [[x, y], [x2, y2]]);
+    for (let i = 1; i <= 6; i++) { await touch("touchMove", [[x, y], [x2 - 15 * i, y2]]); await p.waitForTimeout(60); }
+    check("another finger swipes before the button is pressed: it still stays pressed", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await touch("touchEnd", []);
     await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(200);
     await touch("touchMove", [[x + 9, y]]); await p.waitForTimeout(300);
     check("a finger that moves before the press: nothing is pressed", !(await p.sent()).length, await p.sent());
