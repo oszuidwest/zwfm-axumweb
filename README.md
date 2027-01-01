@@ -18,7 +18,7 @@ Open http://127.0.0.1:8094. This is a simulated console inside the program; noth
 
 You need a Linux computer with Docker and Docker Compose that can reach the console, an organization in Microsoft Entra ID, and an address with https for the page, such as `https://axum.example.org`. The steps below use a Cloudflare tunnel for that address, with a domain that is on Cloudflare.
 
-1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Mobile and desktop applications* with the redirect URI `https://axum.example.org/login/callback`. The platform *Web* does not work: there Microsoft asks for a client secret or a certificate, and the program has neither. People can log in at the addresses that have a redirect URI there, and nowhere else.
+1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Mobile and desktop applications* with the redirect URI `https://axum.example.org/login/callback`. People can log in at the addresses that have a redirect URI there, and nowhere else. The platform *Web* does not work: there Microsoft asks for a client secret or a certificate, and the program has neither.
 2. Make a tunnel in the Cloudflare dashboard and copy its token. It is the long code in the installation command that Cloudflare shows; you do not need to run that command.
 3. Put [docker-compose.yml](docker-compose.yml) and [.env.example](.env.example) in a folder on the computer. Rename `.env.example` to `.env` and fill it in.
 4. Start it with `docker compose up -d`.
