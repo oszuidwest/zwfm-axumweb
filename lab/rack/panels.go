@@ -28,7 +28,7 @@ func Panels(faders int, monitor, meter bool) []discover.Panel {
 
 // objectsOf returns nil for a panel the console has no table for.
 func objectsOf(product uint16, firmware byte) []mambanet.Object {
-	if product == 1001 && firmware == 0 { // the parent of the software panels
+	if firmware == 0 { // the parent of the software panels, of any program
 		return []mambanet.Object{}
 	}
 	for _, name := range []string{"fader", "monitor", "meter"} {

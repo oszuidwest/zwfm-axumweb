@@ -69,8 +69,10 @@ type Config struct {
 	Panels []discover.Panel
 }
 
-// parentIdentity is the node the website of the console shows the panels under.
-var parentIdentity = mambanet.Identity{Manufacturer: 1, Product: 1001, Unique: 1}
+// parentIdentity is the node the website of the console shows the panels under. It differs
+// from that of D&R's Windows program, to tell the two apart there. The panels themselves
+// have the numbers of D&R, because the console ties their functions to those.
+var parentIdentity = mambanet.Identity{Manufacturer: 0x7FFF, Product: 0x4157, Unique: 1}
 
 // node is one panel on the connection.
 type node struct {
@@ -169,7 +171,7 @@ func New(config Config, logger *slog.Logger) *Bridge {
 		limits:     limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
 		all: []*mambanet.Node{{
 			Identity: parentIdentity, Parent: parentIdentity,
-			Name: "Surface software", Description: "AXUM Surface software",
+			Name: "Axumweb", Description: "Axum panels in the browser",
 		}},
 		subscribers: map[*func(State, []Update)]bool{},
 	}
