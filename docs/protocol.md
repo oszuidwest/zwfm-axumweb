@@ -187,8 +187,8 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
   "problem": "",
   "red_lights": [true, false, null, null, null, null, null, null],
   "strips": [
-    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "level": -0.1, "on": ["PGM", "ON"]},
-    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "level": null, "on": ["PGM"]}
+    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "on": ["PGM", "ON"]},
+    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "on": ["PGM"]}
   ]
 }
 ```
@@ -197,12 +197,11 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
 | --- | --- |
 | `console`, `problem` | as in `/status`. Without the console the two lists are empty. It takes about 4 seconds to notice that the console is gone |
 | `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up; with a second one its eight follow |
-| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two |
+| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two. Find a strip by its `panel` and its place in that panel: the place in the whole list changes when the panels on the console change |
 | `display` | the two lines of the display. What they show is a setting of the console |
 | `open` | the fader stands where the console counts a module as open: above about -80 dB. It follows only the position. After steps of the encoder just around that limit, or for a fader that controls a bus instead of a module, the console can decide otherwise. It says nothing about the *On* button |
-| `level` | level of the fader in dB, as the page shows it; `null` when it is not open |
 | `on` | texts of the buttons that are on for the console, whatever their colour. A button without a text is left out |
 
 A red light or `open` is `null` as long as the console has not sent it: for a moment after it comes back, and longer when it has no function on the console. Do not take `null` for off or closed.
 
-If a position of a module fader gets lost, `open` and `level` keep the old value until the next position arrives. The page has the same limit.
+If a position of a module fader gets lost, `open` keeps the old value until the next position arrives. The page has the same limit.

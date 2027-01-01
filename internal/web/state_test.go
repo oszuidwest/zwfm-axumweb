@@ -3,10 +3,7 @@
 package web
 
 import (
-	"encoding/json"
 	"net/http"
-	"regexp"
-	"slices"
 	"strings"
 	"testing"
 
@@ -51,11 +48,11 @@ func TestState(t *testing.T) {
 	}
 	s.surface.values = append(s.surface.values, bridge.Update{Panel: 3, Object: 1041, Value: 1.0}, bridge.Update{Panel: 3, Object: 1048, Value: 0.0})
 	stranger := s.enter(t, entra.Person{})
-	const unknown = `{"panel":"Modules 1-4","display":["",""],"open":null,"level":null,"on":[]}`
-	const closed = `{"panel":"Modules 1-4","display":["",""],"open":false,"level":null,"on":[]}`
+	const unknown = `{"panel":"Modules 1-4","display":["",""],"open":null,"on":[]}`
+	const closed = `{"panel":"Modules 1-4","display":["",""],"open":false,"on":[]}`
 	for state, want := range map[bridge.State]string{
 		{Rack: true}: `{"console":true,"problem":"","red_lights":[true,null,null,null,null,null,null,false],"strips":[` + unknown +
-			`,{"panel":"Modules 1-4","display":["Mod 2","Mic 2"],"open":true,"level":-10,"on":["On","Stop"]},` + closed + `,` + unknown + `]}`,
+			`,{"panel":"Modules 1-4","display":["Mod 2","Mic 2"],"open":true,"on":["On","Stop"]},` + closed + `,` + unknown + `]}`,
 		{Problem: "no-connection"}: `{"console":false,"problem":"no-connection","red_lights":[],"strips":[]}`,
 	} {
 		s.surface.publish(state)
@@ -65,31 +62,13 @@ func TestState(t *testing.T) {
 	}
 }
 
-func TestLevel(t *testing.T) {
+// A fader is open from about -80 dB, for both scales of the console.
+func TestOpen(t *testing.T) {
 	t.Parallel()
-	page, err := embedded.ReadFile("static/js/objects.js")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var want [][2]float64
-	m := regexp.MustCompile(`Axum\.CURVE = (.*);`).FindSubmatch(page)
-	if len(m) != 2 || json.Unmarshal(m[1], &want) != nil || !slices.Equal(curve, want) {
-		t.Errorf("the page has another curve: %s", m)
-	}
-	for _, tt := range []struct {
-		position float64
-		top      int
-		want     any // nil: closed
-	}{
-		{1023, 10, 10.0}, {1023, 0, 0.0}, {815, 10, 0.0}, {815, 0, -10.0}, {472, 10, -15.0}, {35, 0, -79.8}, {30, 10, -79.5},
-		{0, 10, nil}, {29, 10, nil}, {34, 0, nil},
-	} {
-		var got any
-		if db := level(tt.position, tt.top); db != nil {
-			got = *db
-		}
-		if got != tt.want {
-			t.Errorf("position %v with top %d: %v, want %v", tt.position, tt.top, got, tt.want)
+	for top, first := range map[int]float64{0: 35, 10: 30} {
+		got := strips(bridge.Panel{N: 1, Top: top}, map[key]any{{1, 1104}: first - 1, {1, 1105}: first}, nil)
+		if *got[0].Open || !*got[1].Open {
+			t.Errorf("top %d: open at %v is %v, at %v %v", top, first-1, *got[0].Open, first, *got[1].Open)
 		}
 	}
 }

@@ -373,7 +373,7 @@ func TestStateOfTheConsole(t *testing.T) {
 	console.Change(1, func(m *rack.Module) { m.On = true; m.SetFader(1023) })
 
 	want := `{"console":true,"problem":"","red_lights":[true,null,null,null,null,null,null,null],"strips":[` +
-		`{"panel":"Modules 1-4","display":["Mod 1","Mic 1"],"open":true,"level":-0.1,"on":["PGM","ON"]},`
+		`{"panel":"Modules 1-4","display":["Mod 1","Mic 1"],"open":true,"on":["PGM","ON"]},`
 	body := ""
 	for deadline := time.Now().Add(5 * time.Second); !strings.HasPrefix(body, want); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(deadline) {

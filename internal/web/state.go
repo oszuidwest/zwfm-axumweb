@@ -5,32 +5,11 @@ package web
 import (
 	"crypto/subtle"
 	"encoding/json"
-	"math"
 	"net/http"
 	"strings"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 )
-
-// curve has the level in dB at some positions of a fader, with a straight line between
-// them. It is the one of the page (js/objects.js), for a panel with +10 dB at the top.
-var curve = [][2]float64{{0, -138}, {40, -60}, {107, -50}, {153, -40}, {285, -30}, {408, -20}, {536, -10}, {648, -5}, {815, 0}, {913, 5}, {1021, 10}}
-
-// level returns the level of a fader in dB, or nil when it is closed. The console takes
-// a fader for closed at -80 dB, also for its red lights (engine.c:14852).
-func level(position float64, top int) *float64 {
-	db := curve[0][1]
-	for i, to := range curve[1:] {
-		if from := curve[i]; position > from[0] {
-			db = from[1] + (to[1]-from[1])*min(1, (position-from[0])/(to[0]-from[0]))
-		}
-	}
-	db = math.Round((db+float64(top)-10)*10) / 10
-	if db <= -80 {
-		return nil
-	}
-	return &db
-}
 
 type (
 	stateAnswer struct {
@@ -43,8 +22,7 @@ type (
 		Panel   string    `json:"panel"`
 		Display [2]string `json:"display"`
 		Open    *bool     `json:"open"` // nil: the console has not sent the position
-		Level   *float64  `json:"level"`
-		On      []string  `json:"on"` // texts of the buttons
+		On      []string  `json:"on"`   // texts of the buttons
 	}
 )
 
@@ -97,8 +75,9 @@ func strips(p bridge.Panel, values map[key]any, labels map[uint16]string) []stri
 		strip.Display[0], _ = values[object(1024)].(string)
 		strip.Display[1], _ = values[object(1028)].(string)
 		if position, ok := values[object(1104)].(float64); ok {
-			strip.Level = level(position, p.Top)
-			strip.Open = new(strip.Level != nil)
+			// The console takes a fader for closed at -80 dB, also for its red lights (engine.c:14852).
+			// That is position 30 with +10 dB at the top, and 35 with 0 dB.
+			strip.Open = new(position >= float64(35-p.Top/2))
 		}
 		for first := 1040; first < 1072; first += 4 {
 			if button := object(first); values[button] == 1.0 && labels[button.object] != "" {
