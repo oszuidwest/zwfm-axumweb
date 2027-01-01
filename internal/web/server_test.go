@@ -21,10 +21,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oszuidwest/mambanet-go"
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
-	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
 type operation struct {
@@ -685,25 +683,5 @@ func TestOtherOriginIsRefused(t *testing.T) {
 	}
 	if response == nil || response.StatusCode != http.StatusForbidden {
 		t.Errorf("refused with %v, want 403", err)
-	}
-}
-
-// The button numbers in this package must equal the object tables.
-func TestButtonsMatchThePanels(t *testing.T) {
-	t.Parallel()
-	for name, versions := range map[string][]byte{"fader": {1, 2}, "monitor": {1, 2}, "meter": {8}} {
-		for _, firmware := range versions {
-			kind, ok := panel.Lookup(name, firmware)
-			if !ok {
-				t.Fatalf("no table for %s firmware %d", name, firmware)
-			}
-			for i, o := range kind.Objects {
-				number := mambanet.FirstObject + uint16(i)
-				want := o.Sensor.Type == mambanet.State && !panel.Hidden(name, number)
-				if got := isButton(name, number); got != want {
-					t.Errorf("%s firmware %d: isButton(%d) is %v", name, firmware, number, got)
-				}
-			}
-		}
 	}
 }

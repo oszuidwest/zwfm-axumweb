@@ -13,18 +13,6 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
-// isButton reports whether value 1 means pressed. For a fader or encoder it
-// is just a position or a step.
-func isButton(kind string, object uint16) bool {
-	switch kind {
-	case "fader": // switches of encoders, other switches, fader touch
-		return object >= 1036 && object <= 1071 || object >= 1108 && object <= 1111
-	case "monitor": // switches, encoder switch, jumper
-		return object >= 1024 && object <= 1077 || object == 1079 || object == 1085
-	}
-	return false
-}
-
 // join adds a browser, always in view mode. It fails when the server is closing.
 func (s *Server) join(c *client) bool {
 	s.mu.Lock()
@@ -210,7 +198,7 @@ func (s *Server) sensor(c *client, m request) {
 			other.setTouch(k, c.user.Name)
 		}
 	}
-	if isButton(kind, m.O) {
+	if panel.Button(kind, m.O) {
 		_, held := c.pressed[k]
 		if value == 0 {
 			delete(c.pressed, k)

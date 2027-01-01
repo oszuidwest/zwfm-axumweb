@@ -36,8 +36,8 @@ func dial(ctx context.Context, address string, localPort int) (*connection, erro
 	c := &connection{Conn: conn, received: make(chan mambanet.Message)}
 	go func() {
 		defer close(c.received)
-		// Without ctx, because the last releases go out after it has ended.
-		c.err = c.Run(context.Background(), func(m mambanet.Message) { c.received <- m })
+		// The last releases go out after ctx has ended.
+		c.err = c.Run(context.WithoutCancel(ctx), func(m mambanet.Message) { c.received <- m })
 	}()
 	return c, nil
 }

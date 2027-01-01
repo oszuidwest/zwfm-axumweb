@@ -10,33 +10,16 @@ The protocol itself is in [mambanet-go](https://github.com/oszuidwest/mambanet-g
 | --- | --- | --- |
 | `internal/panel` | object tables of the panels | `mambanet` |
 | `internal/discover` | reads from the console's database which panels there are | nothing else |
-| `internal/bridge` | the one connection to the console (UDP), the nodes and the last known state | `mambanet`, `panel` |
+| `internal/bridge` | the one connection to the console (UDP), the nodes and the last known state | `mambanet`, `panel`, and the type `discover.Panel` |
 | `internal/access` | login with Microsoft, roles, the settings of a manager and their file | nothing else |
 | `internal/web` | HTTP, WebSocket, who operates, releasing buttons, the management page | `access`, and the interface `Surface` below |
-| `lab/rack` | a fake console for tests and for `-demo` | only the codec of `mambanet` |
+| `lab/rack` | a fake console for tests and for `-demo` | the codec of `mambanet`, `panel`, and the type `discover.Panel` |
 
-`lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides.
+`lab/rack` is written from the C source without looking at the node of `mambanet`, so that one misreading cannot end up on both sides. It does share the object tables of `panel`: a test there compares them byte for byte with the original ones.
 
 ## Finding the panels
 
-```go
-package discover
-
-// Panel is one hardware panel that has a software counterpart.
-type Panel struct {
-	Kind       string            // "fader", "monitor" or "meter"
-	Unique     uint16            // unique id, the same for hardware and software panel
-	Firmware   byte              // firmware major version, decides the object table; 0 if the console does not know it
-	Title      string            // for example "Modules 1-4"
-	Name       string            // in the database, of the software panel or else of the hardware panel
-	Configured bool              // the software panel has functions assigned on the console
-	Labels     map[uint16]string // button text per object
-	Top        int               // level at the top of the faders in dB: 0 or 10
-}
-
-// Read asks the console's database once. It only reads.
-func Read(ctx context.Context, host string) ([]Panel, error)
-```
+`discover.Read` asks the database of the console once and returns a `discover.Panel` for every hardware panel that has a software counterpart.
 
 The hardware products 7, 8 and 26 have the software products 1000, 1002 and 1003, with the same unique id. The console sends live values only to a software panel that has functions assigned. If it has none, `Configured` is false, the page says so, and the bridge does not announce that panel. The console stores a row in its database for every new panel that announces itself, and we want to cause as few writes there as possible.
 
@@ -48,44 +31,7 @@ The session is read only from the login on, and the console stops a query after 
 
 ## Interface between web and bridge
 
-```go
-package bridge
-
-// Panel is one panel as the browser sees it. N is its number in all messages.
-type Panel struct {
-	N          int    `json:"n"`
-	Kind       string `json:"kind"` // "fader", "monitor" or "meter"
-	Title      string `json:"title"`
-	Configured bool   `json:"configured"`
-	Top        int    `json:"top"` // level at the top of the faders in dB: 0 or 10
-}
-
-// Update is a value the console sent for one object. Value is a float64 or a string.
-type Update struct {
-	Panel  int
-	Object uint16
-	Value  any
-}
-
-// State is sent on every change. When Rack turns false all earlier values are stale;
-// after it turns true the bridge sends every value again.
-type State struct {
-	Rack    bool
-	Problem string // empty, or one of the codes below
-}
-
-// Surface is what the web package needs. *Bridge implements it.
-type Surface interface {
-	Panels() []Panel
-	// Subscribe calls f at once with the state and all known values, and then with every
-	// change until cancel. Calls are ordered and never concurrent. The surface holds its
-	// lock during a call, so f must not block or use the surface.
-	Subscribe(f func(State, []Update)) (cancel func())
-	// Sensor sends an operation to the console. It checks object, direction and range.
-	// It fails when the console is not connected; nothing is queued for later.
-	Sensor(panel int, object uint16, value float64) error
-}
-```
+The interface is `Surface` in [surface.go](../internal/bridge/surface.go), with the types `Panel`, `Update` and `State`. The codes of `State.Problem` are below, under [WebSocket](#websocket).
 
 The bridge remembers which buttons (State sensors with value 1) are still pressed. If the console goes away, it waits after reconnecting for the value of that same button and sends a release only if that value is not 0. It does so as soon as it hears from the console, from about 2 seconds after all panels got their addresses: before that the console may repeat an old message, and it ignores a release for a panel it has not loaded yet. A console that restarted never saw the press and would switch a module on at a release, which is why the value must not be 0. Only when somebody presses the same button on the console at that very moment, the late release can switch it on. No value within 10 seconds means no release. If only another panel loses its address, the console is still there and the release goes out at once. The web side remembers per browser which buttons are pressed, and sends the release itself when that browser disappears or stops operating.
 

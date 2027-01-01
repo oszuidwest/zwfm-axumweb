@@ -50,7 +50,8 @@ Axum.Controls = class {
   }
   releaseAll() { for (const id of [...this.holds.keys()]) this.release(id); }
 
-  /* Shared by everything you can hold: mouse, finger and key always end in release. */
+  /* Shared by everything you can hold: mouse, finger and key always end in release. key handles a key and says
+     whether it was one of ours; without it Space and Enter press. */
   bindHold(el, id, { begin, move, key }) {
     key ??= event => {                         // a button: the space bar or Enter
       if (event.key !== " " && event.key !== "Enter") return false;

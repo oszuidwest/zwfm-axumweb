@@ -33,6 +33,16 @@ func Hidden(kind string, object uint16) bool {
 	return false
 }
 
+// tables holds the objects for Button. Every firmware version of a kind has the same ones.
+var tables = map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()}
+
+// Button reports whether value 1 of an object means pressed. For a fader or encoder it
+// is just a position or a step.
+func Button(kind string, object uint16) bool {
+	i, objects := int(object)-mambanet.FirstObject, tables[kind].Objects
+	return i >= 0 && i < len(objects) && objects[i].Sensor.Type == mambanet.State
+}
+
 var (
 	button   = mambanet.Range{Type: mambanet.State, Size: 1, Max: 1}
 	light    = mambanet.Range{Type: mambanet.State, Size: 1, Max: 1}
