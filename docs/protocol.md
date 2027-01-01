@@ -44,7 +44,7 @@ Program to browser:
 | Message | Meaning |
 | --- | --- |
 | `{"t":"me","name":"Robin","role":"operate","station":"Radio Example","color":"#1f56c8","demo":false}` | first message after connecting, and again when one of these changes: who is looking and with which role, and the name and colour of the station. `demo`: there is no login |
-| `{"t":"people","v":[{"name":"Eva","operating":true,"you":false},{"name":"Robin","operating":false,"you":true}]}` | who has the page open, after `me` and after a change; before a `status` or `notice` about the same change. A person with more than one browser is in the list once. `you`: the person of this browser |
+| `{"t":"people","v":[{"name":"Eva","operating":true,"you":false},{"name":"Robin","operating":false,"you":true}]}` | who has the page open, after `me` and after a change; before a `status` or `notice` in the same frame. A person with more than one browser is in the list once. `you`: the person of this browser |
 | `{"t":"panels","v":[{"n":1,"kind":"fader","title":"Modules 1-4","configured":true,"top":0}]}` | the panels, after `me` |
 | `{"t":"label","n":1,"o":1056,"v":"PFL"}` | fixed text of a button, after `panels` |
 | `{"t":"status","rack":true,"operating":false,"busy":true,"problem":""}` | after a change; quick changes are combined. `operating`: this browser operates. `busy`: another browser operates. `problem`: empty or a code, see below |
@@ -60,17 +60,17 @@ The program sends codes and the page holds the sentences, in every language it k
 | `no-address-set` | problem | no manager has filled in the address of the console yet |
 | `searching` | problem | looking for the console |
 | `not-found` | problem | the console or its database cannot be reached; the program keeps trying |
-| `no-panels` | problem | no software panel has functions assigned on the console |
+| `no-panels` | problem | no software panel that the program knows has functions assigned on the console |
 | `no-connection` | problem | the panels are known, but there is no contact with the console |
-| `no-address` | problem | the console answers but gives the panels no address; part of its software may have stopped |
+| `no-address` | problem | the console answers but gives at least one panel no address; part of its software may have stopped |
 | `loading` | problem | the panels have an address, the engine is still loading them |
 | `other-program` | problem | another program uses these panels |
 | `no-right` | notice | this person may watch, but not or no longer operate |
 | `busy` | notice | another browser operates and `takeover` was not asked |
 | `taken-over` | notice | another browser has taken over |
 | `idle` | notice | operating ended because nothing was operated |
-| `changed` | notice | operating ended because the panels on the console changed |
-| `no-console` | notice | there is no contact with the console, so nobody can operate now |
+| `changed` | notice | operating ended because the panels or the address of the console changed |
+| `no-console` | notice | the panels cannot be operated now |
 
 Browser to program:
 
@@ -145,7 +145,7 @@ A new address is one line in `routes` of `internal/web`, in the group that says 
 | --- | --- |
 | `console`, `problem` | as in `/status`. Without the console the two lists are empty. It takes about 4 seconds to notice that the console is gone |
 | `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up; with a second one its eight follow |
-| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two. Find a strip by its `panel` and its place in that panel: the place in the whole list changes when the panels on the console change |
+| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two. Find a strip by its `panel` and its place in that panel: the place in the whole list changes when the panels on the console change. Two panels for the same modules have the same name, and can have their strips in another order |
 | `display` | the two lines of the display. What they show is a setting of the console |
 | `open` | the fader stands where the console counts a module as open: above about -80 dB. It follows only the position. After steps of the encoder just around that limit, or for a fader that controls a bus instead of a module, the console can decide otherwise. It says nothing about the *On* button |
 | `on` | texts of the buttons that are on for the console, whatever their colour. A button without a text is left out |
