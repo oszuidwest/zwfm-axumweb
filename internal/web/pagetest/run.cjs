@@ -233,7 +233,8 @@ const parts = {
   async "Two minutes without use"(check) {
     const p = await open("?demo", { clock: true, viewport: { width: 360, height: 740 } });
     await p.clock.runFor(1000); await p.click("#mode"); await p.click("#ask-ok"); await p.clock.runFor(300);
-    const { y } = await p.locator("#bar").boundingBox();
+    await p.evaluate(m => Axum.sim.push(m), me({ role: "operate" }));
+    const bar = await p.locator("#bar").boundingBox();
     for (const [what, selector] of [["button", COUGH], ["fader", ".fader"]]) {
       await p.press(selector);
       await p.clock.runFor(180000);
@@ -241,7 +242,8 @@ const parts = {
       await p.mouse.up(); await p.clock.runFor(500);
     }
     await p.clock.runFor(95000);
-    check("warns beforehand, and on a phone the bar stays as high as it was", /stops in \d+ s/.test(await p.innerText("#status-sub")) && (await p.locator("#bar").boundingBox()).y === y, await p.innerText("#status-sub"));
+    const warning = await p.innerText("#status-sub");
+    check("warns beforehand, and on a phone the bar stays one row at the bottom", /stops in \d+ s/.test(warning) && bar.height === 46 && bar.y + bar.height === 740 && same(await p.locator("#bar").boundingBox(), bar), warning);
     await p.clock.runFor(27000);
     check("stops after 2 minutes with a message", await p.mode() === "view/ok" && /nothing was used for 2 minutes/.test(await p.innerText("#notice")), [await p.mode(), await p.innerText("#notice")]);
   },
@@ -630,13 +632,14 @@ const parts = {
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
     const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
-    const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
+    const busy = new Mock([], () => [people(operating), status({ operating: true })]);
     const q = await open("", { mock: busy, viewport: { width: 320, height: 740 } });
+    busy.send(robin, people(watching), { t: "panels", v: list }, status()); await q.waitForTimeout(150);
     const room = () => q.evaluate(() => [document.querySelector("main").clientHeight - 16, document.querySelector(".panel").getBoundingClientRect().height].map(Math.round));
     const first = await room();
     busy.send(people(person(long, true), watching), status({ busy: true })); await q.waitForTimeout(150);
-    check("320 x 740: the panels have the full height at once, and keep it when somebody else operates", first[0] === first[1] && same(await room(), first), [first, await room()]);
-    busy.send(people(watching), status()); await q.waitForTimeout(150);
+    const second = await room();
+    check("320 x 740: the panels have the full height at once, and keep it when somebody else operates", first[0] === first[1] && same(second, first), [first, second]);
     await q.operate();
     const places = () => q.evaluate(() => [...document.querySelectorAll(".panel button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
     for (const [width, height] of [[1366, 768], [360, 740]]) {

@@ -95,7 +95,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 
 /* The colour of the station is only next to its name: colours on the console itself have a meaning. */
 #title { padding-left: 10px; border-left: 4px solid var(--brand, transparent); white-space: nowrap; }
-.people:not(:has(li + li)) { visibility: hidden; }
+.people:not(:has(li + li)) { visibility: hidden; }   /* alone: keeps its place, so nothing moves when somebody comes */
 .people summary { justify-content: center; width: 112px; height: 40px; gap: 8px; color: var(--ink); }
 .people ul { right: 0; width: 264px; margin: 0; padding: 8px; list-style: none; }
 .people li { min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
@@ -159,7 +159,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
   [data-conn="ok"] .status strong { display: none; }
   .mode { width: 152px; height: 36px; padding: 0 10px; gap: 8px; }
   .bar summary { width: 36px; height: 36px; padding: 0; gap: 0; justify-content: center; border-radius: 18px; font-size: 0; }
-  .bar summary::after { content: attr(data-short); font-size: 13px; font-weight: 500; }
+  .bar summary::after { content: attr(data-short) / ""; font-size: 13px; font-weight: 500; }
   .bar summary i, .people:not(:has(li + li)) { display: none; }
   .people:has(.operated) summary { background: var(--yellow); }
   .bar details { position: static; }           /* the lists open at the edge of the screen */

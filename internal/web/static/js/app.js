@@ -97,8 +97,6 @@
   function onPeople(list) {
     state.operator = list.find(p => p.operating);
     if (list.length) $("people").hidden = false;
-    /* Alone: nothing to see, but the button keeps its place. Otherwise the panels would move under the hand of
-       whoever operates when somebody else comes or goes. */
     if (list.length < 2) $("people").open = false;
     $("people-count").textContent = t("people", { count: list.length });
     $("people-count").parentElement.dataset.short = list.length;   // on a phone
