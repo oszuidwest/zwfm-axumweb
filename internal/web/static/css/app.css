@@ -1,5 +1,6 @@
-/* Colours, status bar, notice and dialog. Yellow means operating is on, a red bar means the values are old. */
-:root {
+/* CUBE CSS (cube.fyi): global styles, composition, utilities, blocks. A state set by the JavaScript is an attribute, styled
+   with its block. Colours have a name in :root, the drawing in panels.css has its own. Yellow switch: you operate. Red bar: no live values. */
+:root, ::backdrop {                            /* older browsers do not pass the names on to ::backdrop */
   --bg: #55575a;
   --card: #cfd1d4;
   --raised: #f6f6f6;
@@ -10,6 +11,12 @@
   --focus: #1f56c8;
   --green: #3fb55f;
   --yellow: #efc13b;
+  --white: #fff;
+  --bar-edge: #1c2033;
+  --error: #a3261e;
+  --on-yellow: #221a02;
+  --line-light: rgba(255, 255, 255, .4);
+  --backdrop: rgba(0, 0, 0, .6);
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
   color-scheme: light;
 }
@@ -17,24 +24,36 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
-  display: flex; flex-direction: column;
   background: var(--bg); color: var(--ink);
   font: 14px/20px var(--sans);
   -webkit-tap-highlight-color: transparent;
 }
 button, input { font: inherit; color: inherit; }
 button { cursor: pointer; touch-action: manipulation; }
+h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
+h2 { margin: 0 0 16px; font-size: 18px; line-height: 24px; font-weight: 500; }
+ul, ol { margin: 0; padding: 0; list-style: none; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Composition */
+body { display: flex; flex-direction: column; }
+.login { align-items: center; justify-content: center; padding: 16px; }
+.manage { height: auto; min-height: 100%; }
+.manage main { width: min(760px, 100%); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+
+/* Utilities */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.error { color: var(--error); }
+
+/* Blocks */
 .bar {
   position: relative; z-index: 10; flex: none; min-height: 56px;
   display: flex; align-items: center; justify-content: flex-end; gap: 12px;
   padding: 0 max(12px, env(safe-area-inset-right)) 0 max(12px, env(safe-area-inset-left));
-  border: solid #1c2033; border-width: 0 0 2px;
+  border: solid var(--bar-edge); border-width: 0 0 2px;
   background: var(--card);
 }
-h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
+#bar { flex-wrap: wrap; padding-block: 8px; gap: 4px 12px; }
 .bar details { position: relative; flex: none; }
 .bar summary {
   display: flex; align-items: center; height: 36px; padding: 0 12px; white-space: nowrap; list-style: none; cursor: pointer;
@@ -45,14 +64,16 @@ h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
   position: absolute; z-index: 20; top: calc(100% + 8px); display: grid;
   background: var(--raised); color: var(--ink); border: 1px solid var(--line); border-radius: 12px;
 }
-.ask-buttons button, .notice button {
-  height: 36px; padding: 0 12px; text-align: left;
-  background: #fff; border: 1px solid var(--line); border-radius: 8px;
-}
+[data-mode="operate"] .bar { border-color: var(--yellow); }
+[data-conn="lost"] .bar { background: var(--error); color: var(--white); }
+[data-conn="lost"] .bar :is(.status span, summary) { color: var(--white); }
 
+/* The colour of the station is only next to its name: colours on the console itself have a meaning. */
+#title { padding-left: 10px; border-left: 4px solid var(--brand, transparent); white-space: nowrap; }
 .status { margin-left: auto; min-width: 0; display: grid; text-align: right; font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
 .status strong { font-weight: 500; }
 .status span { color: var(--ink-2); overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+
 .mode {
   flex: none; height: 40px; width: 164px; padding: 0 12px;
   display: flex; align-items: center; gap: 12px; white-space: nowrap;
@@ -60,90 +81,78 @@ h1 { margin: 0; font-size: 16px; line-height: 20px; font-weight: 500; }
 }
 .mode i { flex: none; width: 32px; height: 18px; border-radius: 9px; border: 1px solid var(--muted); position: relative; }
 .mode i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 6px; background: var(--ink-2); transition: transform .15s; }
-.mode[aria-checked="true"] { background: var(--yellow); border-color: var(--yellow); color: #221a02; font-weight: 500; }
-.mode[aria-checked="true"] i { border-color: #221a02; }
-.mode[aria-checked="true"] i::after { transform: translateX(14px); background: #221a02; }
+.mode[aria-checked="true"] { background: var(--yellow); border-color: var(--yellow); color: var(--on-yellow); font-weight: 500; }
+.mode[aria-checked="true"] i { border-color: var(--on-yellow); }
+.mode[aria-checked="true"] i::after { transform: translateX(14px); background: var(--on-yellow); }
 .mode:disabled { opacity: .5; cursor: not-allowed; }
-[data-mode="operate"] .bar { border-color: var(--yellow); }
-[data-conn="lost"] .bar { background: #a3261e; color: #fff; }
-[data-conn="lost"] .bar :is(.status span, summary) { color: #fff; }
-[data-conn="lost"] .notice { display: none; }   /* the bar itself already says it */
 
 .notice {
   position: absolute; top: calc(100% + 8px); left: 50%; width: max-content; transform: translateX(-50%);
   display: flex; align-items: center; gap: 16px; max-width: calc(100vw - 24px);
   padding: 8px 8px 8px 16px;
-  background: #17181a; color: #fff; border-radius: 10px;
+  background: var(--ink); color: var(--white); border-radius: 10px;
 }
-.notice button { height: 32px; background: none; border-color: rgba(255, 255, 255, .4); color: #fff; }
+.notice button { height: 32px; padding: 0 12px; text-align: left; background: none; border: 1px solid var(--line-light); border-radius: 8px; }
+[data-conn="lost"] .notice { display: none; }   /* the bar itself already says it */
 
 dialog {
   width: min(400px, calc(100vw - 32px)); padding: 24px;
   background: var(--raised); color: var(--ink);
   border: 1px solid var(--line); border-radius: 14px; overscroll-behavior: contain;
 }
-dialog::backdrop { background: rgba(0, 0, 0, .6); }
-dialog h2 { margin: 0 0 8px; font-size: 18px; line-height: 24px; font-weight: 500; }
+dialog::backdrop { background: var(--backdrop); }
+dialog h2 { margin-bottom: 8px; }
 dialog p { margin: 0 0 16px; color: var(--ink-2); text-wrap: pretty; }
 dialog .warn { padding: 8px 12px; border: 1px solid var(--yellow); border-radius: 8px; color: var(--ink); }
-dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
+dialog .error { min-height: 20px; margin: 8px 0 16px; }
 .ask-buttons { display: flex; justify-content: flex-end; gap: 8px; }
-.ask-buttons button { height: 44px; padding: 0 16px; }
-.ask-buttons .primary { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
+.ask-buttons button { height: 44px; padding: 0 16px; text-align: left; }
+.ask-buttons button:not(.primary) { background: var(--white); border: 1px solid var(--line); border-radius: 8px; }
 
-#bar { flex-wrap: wrap; padding-block: 8px; gap: 4px 12px; }
-
-/* The colour of the station is only next to its name: colours on the console itself have a meaning. */
-#title { padding-left: 10px; border-left: 4px solid var(--brand, transparent); white-space: nowrap; }
 .people:not(:has(li + li)) { visibility: hidden; }   /* alone: keeps its place, so nothing moves when somebody comes */
 .people summary { justify-content: center; width: 112px; height: 40px; gap: 8px; color: var(--ink); }
-.people ul { right: 0; width: 264px; margin: 0; padding: 8px; list-style: none; }
+.people ul { right: 0; width: 264px; padding: 8px; }
 .people li { min-width: 0; display: flex; align-items: center; gap: 10px; padding: 8px 12px; }
 .people span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .people small { flex: none; margin-left: auto; font-size: 13px; color: var(--ink-2); }
 .people i { flex: none; width: 10px; height: 10px; border: 1px solid var(--muted); border-radius: 5px; }
-.people .operated i, .people:has(.operated) summary i { background: var(--yellow); }
+.people [data-operating] i, .people:has([data-operating]) summary i { background: var(--yellow); }
 .me summary { height: 40px; max-width: 160px; overflow: hidden; color: var(--ink); }
 .me-menu { right: 0; width: 176px; padding: 8px; }
 .me-menu :is(a, button) { display: block; width: 100%; padding: 10px 12px; text-align: left; text-decoration: none; color: inherit; background: none; border: 0; border-radius: 8px; }
 
-/* Login and management pages. */
 .card { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 24px; }
-.primary { display: inline-block; min-height: 44px; padding: 12px 16px; line-height: 18px; text-decoration: none; background: var(--ink); color: #fff; border: 1px solid var(--ink); border-radius: 8px; font-weight: 500; }
+.primary { display: inline-block; min-height: 44px; padding: 12px 16px; line-height: 18px; text-decoration: none; background: var(--ink); color: var(--white); border: 1px solid var(--ink); border-radius: 8px; font-weight: 500; }
 .hint { margin: 4px 0 16px; color: var(--ink-2); }
-.login { align-items: center; justify-content: center; padding: 16px; }
+
 .login .card { width: min(360px, 100%); padding-top: 30px; border: 0; background: linear-gradient(var(--brand, var(--ink)) 6px, var(--raised) 6px); }
 .login .station { margin: 0 0 4px; color: var(--ink-2); }
 .login h1 { margin-bottom: 24px; font-size: 22px; line-height: 28px; }
 .login .primary { display: block; text-align: center; }
-.login .error { margin: 0 0 16px; color: #a3261e; }
-.manage { height: auto; min-height: 100%; }
+.login .error { margin: 0 0 16px; }
+
 .manage .bar { position: sticky; top: 0; }
 .manage .bar h1 { margin-right: auto; }
 .manage .bar a { flex: none; color: inherit; }
 .manage .bar p { margin: 0; text-align: right; }
-.manage .bar .error { color: #a3261e; }
 /* The program sends the browser back to the form that was sent, so that one is the target. */
 .manage .saved { display: none; }
 .manage:has(:target) .saved { display: block; }
 .manage :target { scroll-margin-top: 168px; outline: 2px solid var(--green); outline-offset: 6px; border-radius: 4px; }
-.manage main { width: min(760px, 100%); margin: 0 auto; padding: 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.manage h2 { margin: 0 0 16px; font-size: 18px; line-height: 24px; font-weight: 500; }
 .manage .card > form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; margin-top: 16px; }
 .manage form :is(label, .hint) { grid-column: 1 / -1; margin: 0; }
-.manage input { height: 44px; padding: 0 12px; font-size: 16px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
+.manage input { height: 44px; padding: 0 12px; font-size: 16px; background: var(--white); border: 1px solid var(--muted); border-radius: 8px; }
 .manage input[type="color"] { width: 88px; padding: 4px; }
-.manage ul, .manage ol { margin: 0; padding: 0; list-style: none; }
 .manage ul li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-top: 1px solid var(--line); }
 .manage li p { flex: 1 1 240px; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .manage strong { display: block; font-weight: 500; }
 .manage small { display: block; color: var(--ink-2); font-size: 13px; }
 .manage em { font-style: normal; color: var(--ink-2); }
-.manage em.warn { color: #a3261e; font-weight: 500; }
+.manage em.warn { color: var(--error); font-weight: 500; }
 .manage li form { display: flex; gap: 4px; }
-.manage li button { height: 44px; padding: 0 14px; background: #fff; border: 1px solid var(--muted); border-radius: 8px; }
-.manage li button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 500; }
-.manage .version { margin: 0; color: #fff; }
+.manage li button { height: 44px; padding: 0 14px; background: var(--white); border: 1px solid var(--muted); border-radius: 8px; }
+.manage li button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--white); font-weight: 500; }
+.manage .version { margin: 0; color: var(--white); }
 .manage .version a { margin-left: 8px; color: inherit; }
 .manage ol { max-height: 320px; overflow-y: auto; }
 .manage ol li { display: flex; gap: 16px; padding: 6px 0; font-variant-numeric: tabular-nums; }
@@ -162,7 +171,7 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
   /* biome-ignore lint/suspicious/noDuplicateProperties: iOS before 17.4 only knows the first content, a screen reader skips the second */
   .bar summary::after { content: attr(data-short); content: attr(data-short) / ""; font-size: 13px; font-weight: 500; }
   .bar summary i, .people:not(:has(li + li)) { display: none; }
-  .people:has(.operated) summary { background: var(--yellow); }
+  .people:has([data-operating]) summary { background: var(--yellow); }
   .bar details { position: static; }           /* the lists open at the edge of the screen */
   .bar details > :not(summary) { right: 12px; max-height: calc(100dvh - 80px); overflow-y: auto; }
   .notice, .bar details > :not(summary) { inset-block: auto calc(100% + 8px); }

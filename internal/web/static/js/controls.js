@@ -26,7 +26,7 @@ Axum.Controls = class {
     /* The browser takes all fingers away when one of them scrolls. So no scrolling with a button or fader in use,
        or with a second finger while the first one waits, see bindHold. */
     document.addEventListener("touchmove", event => {
-      if (this.holds.size && (event.touches.length > 1 || document.querySelector(".panel :is(.down, .held)"))) event.preventDefault();
+      if (this.holds.size && (event.touches.length > 1 || document.querySelector(".panel [data-held]"))) event.preventDefault();
     }, { passive: false });
   }
 
@@ -44,10 +44,11 @@ Axum.Controls = class {
     mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
   }
 
-  hold(id, end) {
+  hold(id, end, el) {                          // el shows that it is held; a finger that still waits has none
     if (this.holds.has(id)) return false;
     if (!this.mayOperate()) { this.refused(); return false; }
-    this.holds.set(id, end);
+    this.holds.set(id, () => { el?.toggleAttribute("data-held", false); end(); });
+    el?.toggleAttribute("data-held", true);
     return true;
   }
   release(id) {
@@ -107,9 +108,8 @@ Axum.Controls = class {
     const id = n + ":" + o;
     this.mark(el, n, o, turn);
     const press = () => {
-      if (!this.hold(id, () => { this.pressed.delete(id); el.classList.remove("down"); this.emit(n, o, 0); })) return false;
+      if (!this.hold(id, () => { this.pressed.delete(id); this.emit(n, o, 0); }, el)) return false;
       this.pressed.set(id, [n, o]);
-      el.classList.add("down");
       this.emit(n, o, 1);
       return true;
     };
@@ -121,9 +121,8 @@ Axum.Controls = class {
     const id = `${n}:${o}:${direction}`;
     const press = () => {
       let timer = 0;
-      if (!this.hold(id, () => { clearTimeout(timer); el.classList.remove("down"); })) return false;
+      if (!this.hold(id, () => clearTimeout(timer), el)) return false;
       const step = delay => { if (this.emit(n, o, direction) && this.holds.has(id)) timer = setTimeout(step, delay, 100); };
-      el.classList.add("down");
       step(450);
       return true;
     };
@@ -142,7 +141,6 @@ Axum.Controls = class {
     const show = value => {
       position = value;
       paint(value);
-      el.classList.toggle("unknown", value === undefined);
       if (value === undefined) { el.removeAttribute("aria-valuenow"); el.setAttribute("aria-valuetext", Axum.t("unknown")); return; }
       el.setAttribute("aria-valuenow", value);
       el.setAttribute("aria-valuetext", describe(value));
@@ -184,15 +182,13 @@ Axum.Controls = class {
       const ok = this.hold(id, () => {
         flush();
         held = false; from = null;
-        el.classList.remove("held");
         if (touch) { this.pressed.delete(id); this.emit(n, touch, 0); }
         settling = setTimeout(() => {
           if (unconfirmed) settling = setTimeout(giveUp, Axum.Controls.CONFIRM_MS - Axum.Controls.SETTLE_MS); else settle();
         }, Axum.Controls.SETTLE_MS);
-      });
+      }, el);
       if (!ok) return false;
       held = true;
-      el.classList.add("held");
       if (touch) { this.pressed.set(id, [n, touch]); this.emit(n, touch, 1); }
       return true;
     };

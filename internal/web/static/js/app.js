@@ -101,7 +101,8 @@
     $("people-count").textContent = t("people", { count: list.length });
     $("people-count").parentElement.dataset.short = list.length;   // on a phone
     $("people-list").replaceChildren(...list.map(p => {
-      const line = el("li", p.operating ? "operated" : "");
+      const line = el("li");
+      if (p.operating) line.dataset.operating = "";
       el("i", "", line).ariaHidden = "true";
       el("span", "", line, p.name).translate = false;
       el("small", "", line, [p.you && t("you"), p.operating && t("operates")].filter(Boolean).join(", ") || t("watches"));

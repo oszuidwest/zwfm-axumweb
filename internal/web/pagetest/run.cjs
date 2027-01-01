@@ -65,7 +65,7 @@ async function open(query = "?demo", { mock, clock, ...options } = {}) {
   p.at = async selector => { const r = await p.locator(selector).first().boundingBox(); return [r.x + r.width / 2, r.y + r.height / 2]; };
   p.press = async selector => { await p.mouse.move(...await p.at(selector)); await p.mouse.down(); };
   p.operate = async () => { await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(250); };
-  p.fader = i => p.evaluate(i => +document.querySelectorAll(".fader")[i].getAttribute("aria-valuenow"), i);
+  p.fader = i => p.evaluate(i => { const v = document.querySelectorAll(".fader")[i].getAttribute("aria-valuenow"); return v && +v; }, i);   // null: unknown
   p.shot = name => SHOTS && p.screenshot({ path: path.join(SHOTS, name + ".png") });
   return p;
 }
@@ -132,7 +132,7 @@ const parts = {
       "window loses focus": () => window.dispatchEvent(new Event("blur")),
       "page hidden": () => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden; },
       "page closed (pagehide)": () => window.dispatchEvent(new Event("pagehide")),
-      "pointercancel": () => document.querySelector(".sw.down").dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })),
+      "pointercancel": () => document.querySelector(".sw[data-held]").dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })),
     };
     for (const [name, act] of Object.entries(cases)) {
       await p.clear(); await p.press(COUGH);
@@ -192,7 +192,7 @@ const parts = {
     await p.waitForTimeout(400);
     check("incoming values move nothing under the finger", same(await p.evaluate(() => seen), []) && await p.fader(0) === mine, await p.evaluate(() => seen));
     await p.evaluate(() => document.querySelector(".fader").dispatchEvent(new Event("blur")));
-    check("focus moves to another fader: the finger keeps its hold", await p.locator(".fader.held").count() === 1);
+    check("focus moves to another fader: the finger keeps its hold", await p.locator(".fader[data-held]").count() === 1);
     await p.mouse.move(x, y + 60, { steps: 12 }); await p.waitForTimeout(80);
     const seen = await p.evaluate(() => seen);
     check("dragging keeps following the finger", seen.length > 3 && seen.every((v, i) => !i || v > seen[i - 1]) && Math.abs(seen.at(-1) - mine - 40 * perPixel) < 3, seen);
@@ -214,7 +214,7 @@ const parts = {
     await p.operate();
     await p.press(TALK);
     mock.send(status({ rack: false, problem: "no-connection" })); await p.waitForTimeout(150);
-    check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
+    check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw[data-held]").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
     await p.mouse.up(); mock.send(status(), set(1104, 815)); await p.waitForTimeout(100);
     check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
     await p.operate(); await p.press(TALK); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
@@ -363,12 +363,12 @@ const parts = {
       msg => [status({ operating: msg.v })]);
     const p = await open("", { mock, clock: true }), { got, sockets } = mock;
     check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
-    check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
+    check("a fader without a value is unknown", await p.fader(1) === null);
     await p.operate(); got.length = 0;
     await p.press('button[aria-label="PFL, strip 1"]'); await p.waitForTimeout(50);
     check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
     await sockets.at(-1).close(); await p.waitForTimeout(100);
-    check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
+    check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw[data-held]").count() === 0);
     check("switch is blocked", await p.isDisabled("#mode"));
     await p.shot("1440-connection-lost");
     await p.mouse.up(); await p.mouse.down(); await p.mouse.up(); await p.waitForTimeout(1200);
@@ -394,7 +394,6 @@ const parts = {
     const mock = new Mock([{ t: "panels", v: [] }, status({ rack: false, problem: "searching" })]);
     const p = await open("", { mock });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(100); };
-    const unknown = i => p.evaluate(i => document.querySelectorAll(".fader")[i].classList.contains("unknown"), i);
     check("empty list: looking for panels", await p.innerText("#empty") === "Looking for panels on the Axum" && await p.isDisabled("#mode"), await p.innerText("#empty"));
     await p.shot("1440-no-panels");
     await send(status({ rack: false, problem: "not-found" }));
@@ -408,11 +407,11 @@ const parts = {
     await send(status({ rack: false, problem: "no-connection" })); await send(set(1105, 400));
     check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
     await send(status(), set(1104, 650));
-    check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
+    check("console back: only values that were sent again count", await p.fader(0) === 650 && await p.fader(1) === null);
     const again = { t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] };
     await send(again, status());
-    check("new list: built again, old values are gone", await p.locator(".panel").count() === 4 && await unknown(0));
-    const lit = () => p.evaluate(() => [...document.querySelectorAll(".meters i.on")].map(e => e.textContent || e.nextSibling.textContent).join(", "));
+    check("new list: built again, old values are gone", await p.locator(".panel").count() === 4 && await p.fader(0) === null);
+    const lit = () => p.evaluate(() => [...document.querySelectorAll(".meters i[data-on]")].map(e => e.textContent || e.nextSibling.textContent).join(", "));
     await send(set(1024, 0, 4), set(1041, 1, 4));
     check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await lit() === "ON AIR, Red light 1 on");
     await send(set(1050, 1, 4), set(1051, 99, 4), set(1052, 30, 4));
@@ -437,7 +436,7 @@ const parts = {
     const p = await open("", { mock });
     const send = async (...list) => { mock.send(...list); await p.waitForTimeout(60); };
     const ask = async () => { if (!await p.isVisible("#ask")) await p.click("#mode"); await p.click("#ask-ok"); await p.waitForTimeout(80); };
-    const lamp = i => p.evaluate(i => { const e = document.querySelectorAll(".led")[i]; return { text: e.nextSibling.textContent, on: e.classList.contains("on"), color: getComputedStyle(e).backgroundColor }; }, i);
+    const lamp = i => p.evaluate(i => { const e = document.querySelectorAll(".led")[i]; return { text: e.nextSibling.textContent, on: e.hasAttribute("data-on"), color: getComputedStyle(e).backgroundColor }; }, i);
     const [first, second, fourth] = [await lamp(0), await lamp(1), await lamp(3)];
     check("lamp without a label is blank but lights up", first.text === "" && first.on, first);
     check("lamps as on the console: 1, 3 and 4 red, dark when off", first.color === "rgb(255, 43, 35)" && fourth.color === first.color && fourth.text === "Air" && second.color === "rgb(48, 49, 52)", [first, second, fourth]);

@@ -1,0 +1,5 @@
+language css;
+CssClassSelector() as $class where {
+  $class <: not r"\.[a-z]+(?:-[a-z]+)*",
+  register_diagnostic(span = $class, message = "Use lowercase words separated by single hyphens.")
+}

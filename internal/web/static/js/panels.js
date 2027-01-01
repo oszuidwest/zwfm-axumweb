@@ -103,7 +103,7 @@
 
   const RED_LAMPS = new Set([0, 2, 3]);        // the first, third and fourth lamp of a strip are red ones
 
-  function lamp(parent, x, y) { return place(el("i", "led", parent), x, y, 9, 9); }
+  function lamp(parent, x, y, red) { return place(el("i", red ? "led red" : "led", parent), x, y, 9, 9); }
 
   function strip(parent, ctx, panel, s, number) {
     const { store, controls } = ctx, n = panel.n, x = 95 * s;
@@ -127,14 +127,13 @@
     const leds = el("ul", "leds", root);
     for (const k of range(0, 7)) {
       const li = place(el("li", "", leds), x + 59, 448 + 13 * k, 32, 9);
-      const led = lamp(li, 0, 0);
-      led.classList.toggle("red", RED_LAMPS.has(k));
+      const led = lamp(li, 0, 0, RED_LAMPS.has(k));
       const text = el("span", "", li), spare = el("span", "sr", li), state = el("span", "sr", li);
       store.watchLabel(n, FBP.led(s, k), label => {
         fit(text, label || "", k < 3 ? 36 : 19, 12, 7, 6);     // from the fourth lamp down, the marks of the fader are next to it
         spare.textContent = label ? "" : t("lamp", { nr: k + 1 });
       });
-      store.watch(n, FBP.led(s, k), v => { led.classList.toggle("on", Boolean(v)); state.textContent = " " + t(v ? "on" : "off"); });
+      store.watch(n, FBP.led(s, k), v => { led.toggleAttribute("data-on", Boolean(v)); state.textContent = " " + t(v ? "on" : "off"); });
     }
 
     /* The centre of the knob runs from 517 (1023) to 775 (0), as on the console. */
@@ -196,8 +195,8 @@
     bar.setAttribute("role", "img");
     const leds = range(0, 6).map(i => lamp(bar, 172, 329 + 13 * i));
     ctx.store.watch(n, CRM.ledBar, v => {
-      leds.forEach((led, i) => led.classList.toggle("on", Boolean(v & (0x40 >> i))));
-      bar.setAttribute("aria-label", t("ledBar", { count: leds.filter(led => led.classList.contains("on")).length }));
+      leds.forEach((led, i) => led.toggleAttribute("data-on", Boolean(v & (0x40 >> i))));
+      bar.setAttribute("aria-label", t("ledBar", { count: leds.filter(led => led.hasAttribute("data-on")).length }));
     });
     encoder(middle, ctx, n, CRM.encoder, CRM.encoderPush, panel.title, { minus: [190, 386], cap: [184, 356], plus: [190, 338], upright: " upright" });
 
