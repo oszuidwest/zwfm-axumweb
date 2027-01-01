@@ -17,7 +17,7 @@ func (r *Rack) operate(n *node, o mambanet.ObjectMessage) {
 		return
 	}
 	now := time.Now()
-	v := limit(o.Type, o.Data)
+	v, _ := o.Value.Number()
 	pressed := v != 0
 	// A button switches when it is pressed, and back when it was held long enough.
 	toggle := pressed || now.Sub(n.changed[o.Number]) >= momentary

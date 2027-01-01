@@ -25,13 +25,13 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/internal/web"
+	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
 const (
 	defaultListen = "127.0.0.1:8094"
 	dataFile      = "axumweb.json" // the users and settings
-	gatewayPort   = "34848"
-	localPort     = 34849 // always the same, see bridge.Config
+	localPort     = 34849          // always the same, see bridge.Config
 	retryMax      = 30 * time.Second
 	refreshEvery  = time.Minute
 	addressEvery  = time.Second
@@ -102,41 +102,10 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 	return all, changed
 }
 
-// open prepares the connection. Nothing is sent yet.
-func open(cfg config, address string, panels []discover.Panel, log *slog.Logger) (*bridge.Bridge, web.Labels, error) {
-	if _, _, err := net.SplitHostPort(address); err != nil {
-		address = net.JoinHostPort(address, gatewayPort)
-	}
-	labels := web.Labels{}
-	settings := bridge.Config{Address: address, LocalPort: cfg.localPort}
-	for i, p := range panels {
-		labels[i+1] = p.Labels // the bridge numbers the panels in this order
-		settings.Panels = append(settings.Panels, bridge.PanelConfig{
-			Kind: p.Kind, Unique: p.Unique, Firmware: p.Firmware, Name: p.Name, Title: p.Title, Configured: p.Configured, Top: p.Top,
-		})
-	}
-	console, err := bridge.New(settings, log)
-	return console, labels, err
-}
-
-// start connects with the console. stop waits until the connection is closed.
-func start(console *bridge.Bridge) (stop func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		console.Run(ctx)
-	}()
-	return func() {
-		cancel()
-		<-done
-	}
-}
-
 // follow reads the panels again and again until ctx ends, and connects anew when
 // they changed. Not without a change: every new connection makes the console write
 // to its database. It returns how to close the last connection, or nil.
-func follow(ctx context.Context, cfg config, address string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
+func follow(ctx context.Context, cfg config, address string, read readPanels, server *web.Server, log *slog.Logger) (stop func()) {
 	host := address
 	if h, _, err := net.SplitHostPort(address); err == nil {
 		host = h
@@ -154,30 +123,25 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 		if err == nil && stop == nil && !slices.ContainsFunc(all, func(p discover.Panel) bool { return p.Configured }) {
 			problem, err = "no-panels", errors.New("no software panel has functions assigned")
 		} else if err == nil && changed && (console == nil || !console.Pending()) {
-			var next *bridge.Bridge
-			var labels web.Labels
-			if next, labels, err = open(cfg, address, all, log); err == nil {
-				// Nobody can operate next before it is connected, so also not halfway.
-				server.Use(next, labels)
-				if stop != nil {
-					log.Info("the panels on the console changed, connecting again")
-					stop() // first, because the local UDP port is always the same
-					if ctx.Err() != nil {
-						return nil
-					}
+			next := bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: all}, log)
+			// Nobody can operate next before it is connected, so also not halfway.
+			server.Use(next)
+			if stop != nil {
+				log.Info("the panels on the console changed, connecting again")
+				stop() // first, because the local UDP port is always the same
+				if ctx.Err() != nil {
+					return nil
 				}
-				known, console, stop = all, next, start(next)
 			}
+			known, console, stop = all, next, next.Start()
 		}
 		if err == nil {
 			logged = ""
-		} else {
+		} else if reason := err.Error(); logged == "" || stop == nil && reason != logged {
+			logged = reason
+			log.Warn("no panels from the console, will keep trying", "console", address, "error", err)
 			if stop == nil {
-				waiting.Report(problem)
-			}
-			if reason := err.Error(); logged == "" || stop == nil && reason != logged {
-				logged = reason
-				log.Warn("no panels from the console, will keep trying", "console", address, "error", err)
+				server.Use(bridge.Waiting(problem))
 			}
 		}
 		pause := cfg.refreshEvery
@@ -195,7 +159,7 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, wa
 
 // followAddress does the same for the address that console returns, also when it changes:
 // a manager sets it on the page.
-func followAddress(ctx context.Context, cfg config, console func() string, read readPanels, waiting *web.Waiting, server *web.Server, log *slog.Logger) (stop func()) {
+func followAddress(ctx context.Context, cfg config, console func() string, read readPanels, server *web.Server, log *slog.Logger) (stop func()) {
 	for {
 		address := console()
 		same, moved := context.WithCancel(ctx)
@@ -210,17 +174,16 @@ func followAddress(ctx context.Context, cfg config, console func() string, read 
 		}()
 		stop = nil
 		if address == "" {
-			waiting.Report("no-address-set")
+			server.Use(bridge.Waiting("no-address-set"))
 			<-same.Done()
 		} else {
-			waiting.Report("searching")
-			stop = follow(same, cfg, address, read, waiting, server, log)
+			stop = follow(same, cfg, address, read, server, log)
 		}
 		if ctx.Err() != nil {
 			return stop
 		}
 		log.Info("another address for the console", "console", console())
-		server.Use(waiting, nil) // releases pressed buttons, so before disconnecting
+		server.Use(bridge.Waiting("searching")) // releases pressed buttons, so before disconnecting
 		if stop != nil {
 			stop()
 		}
@@ -233,8 +196,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	waiting := web.NewWaiting()
-	server := web.New(waiting, gate, nil, log)
+	server := web.New(bridge.Waiting("searching"), gate, log)
 	server.StateKey = cfg.state
 	httpServer := &http.Server{Handler: server, ReadHeaderTimeout: 10 * time.Second}
 	serveErr := make(chan error, 1)
@@ -244,7 +206,7 @@ func serve(ctx context.Context, cfg config, gate *access.Gate, console func() st
 	}()
 	log.Info("page ready", "listen", listener.Addr().String())
 
-	stop := followAddress(ctx, cfg, console, read, waiting, server, log)
+	stop := followAddress(ctx, cfg, console, read, server, log)
 	log.Info("stopping")
 	_ = httpServer.Close()
 	server.Close() // releases pressed buttons, so before disconnecting
@@ -263,13 +225,14 @@ func run(ctx context.Context, demo bool, log *slog.Logger) error {
 	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), state: os.Getenv("AXUMWEB_STATE_KEY"), refreshEvery: refreshEvery}
 	read := readPanels(discover.Read)
 	if demo {
-		fake, demoPanels, err := startDemo()
+		fake, err := rack.Start(rack.Options{Demo: true})
 		if err != nil {
 			return err
 		}
 		defer fake.Close()
 		// The demo never looks at the setting, so it cannot contact a real console.
-		gate, console, read = access.NewDemo(), fake.Addr, demoPanels
+		gate, console = access.NewDemo(), fake.Addr
+		read = func(context.Context, string) ([]discover.Panel, error) { return fake.Panels(), nil }
 	} else {
 		var err error
 		if cfg, err = loadConfig(os.Getenv); err != nil {

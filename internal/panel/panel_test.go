@@ -103,7 +103,7 @@ func TestLookup(t *testing.T) {
 }
 
 func TestHidden(t *testing.T) {
-	for name, k := range map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()} {
+	for name, k := range tables {
 		for i, o := range k.Objects {
 			hidden := Hidden(name, mambanet.FirstObject+uint16(i))
 			if name == "meter" { // nothing on it can be operated
@@ -114,5 +114,11 @@ func TestHidden(t *testing.T) {
 				t.Errorf("%s %q: hidden %v", name, o.Description, hidden)
 			}
 		}
+	}
+}
+
+func TestButtonOutsideTheTable(t *testing.T) {
+	if Button("fader", 1023) || Button("fader", 1144) || Button("", 1024) {
+		t.Error("an object that does not exist is a button")
 	}
 }

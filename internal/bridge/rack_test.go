@@ -3,45 +3,25 @@
 package bridge
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
 	"net"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
-// events keeps what the simulated console reports.
-type events struct {
-	mu   sync.Mutex
-	list []string
-}
-
-func (e *events) add(event rack.Event) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.list = append(e.list, event.Text)
-}
-
-// with returns the events that contain a text.
-func (e *events) with(text string) []string {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return slices.DeleteFunc(slices.Clone(e.list), func(s string) bool { return !strings.Contains(s, text) })
-}
-
-func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
+// startRack starts a simulated console and returns it with its log.
+func startRack(t *testing.T) (*rack.Rack, *logBuffer) {
 	t.Helper()
-	seen := &events{}
-	options.Log = seen.add
-	options.Panels = rack.Panels(2, true, true)
-	r, err := rack.Start(context.Background(), options)
+	seen := &logBuffer{}
+	r, err := rack.Start(rack.Options{
+		Panels: rack.Panels(2, true, true), RequestHold: time.Millisecond, Log: func(event string) { fmt.Fprintln(seen, event) },
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,16 +33,9 @@ func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
 func runOn(t *testing.T, r *rack.Rack, config Config, engine time.Duration) *session {
 	t.Helper()
 	config.Address = r.Addr()
-	for _, p := range r.Panels() {
-		config.Panels = append(config.Panels, PanelConfig{
-			Kind: p.Kind, Unique: p.Unique, Firmware: p.Firmware, Title: p.Title, Name: p.Name, Configured: p.Configured,
-		})
-	}
+	config.Panels = r.Panels()
 	log := &logBuffer{}
-	b, err := New(config, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(config, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	b.retryFirst = 20 * time.Millisecond
 	b.limits.engine = engine
 	b.limits.quiet = min(b.limits.quiet, engine/2)
@@ -103,7 +76,7 @@ func freePort(t *testing.T) int {
 // programs on the console.
 func TestAgainstSimulatedConsole(t *testing.T) {
 	t.Parallel()
-	r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, seen := startRack(t)
 	s := runOn(t, r, Config{}, 5*time.Second)
 	loaded(t, s)
 
@@ -152,7 +125,7 @@ func TestAgainstSimulatedConsole(t *testing.T) {
 // still on, so both are released.
 func TestNetworkBreakWithHeldButtons(t *testing.T) {
 	t.Parallel()
-	r, _ := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, _ := startRack(t)
 	s := runOn(t, r, Config{}, 5*time.Second)
 	loaded(t, s)
 	const talkback, onButton = 1044, 1061
@@ -181,7 +154,7 @@ func TestShortSilence(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+			r, seen := startRack(t)
 			s := runOn(t, r, Config{}, 10*time.Second)
 			loaded(t, s)
 			for _, object := range tt.held {
@@ -258,36 +231,33 @@ func TestShortSilence(t *testing.T) {
 // server can answer; only the next request, 6 seconds later, gets an address.
 func TestOneClientForTheGateway(t *testing.T) {
 	t.Parallel()
-	r, seen := startRack(t, rack.Options{RequestHold: time.Millisecond})
+	r, seen := startRack(t)
 	port := freePort(t)
-	first := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
-	loaded(t, first)
-	first.mu.Lock()
-	first.limits.engine = 120 * time.Millisecond // as if the console does not answer
-	first.mu.Unlock()
+	s := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
+	loaded(t, s)
+	s.mu.Lock()
+	s.limits.engine = 120 * time.Millisecond // as if the console does not answer
+	s.mu.Unlock()
 	eventually(t, "the bridge connects several times", func() bool {
-		return strings.Count(first.log.String(), "no connection with the console") >= 3
+		return strings.Count(s.log.String(), "no connection with the console") >= 3
 	})
 	if len(seen.with("new UDP client")) < 2 {
 		t.Error("the gateway got nothing from the new connections")
 	}
-	first.mu.Lock()
-	first.limits.engine = 10 * time.Second
-	first.mu.Unlock()
-	eventually(t, "the loss shows", func() bool { return !first.viewer.now().Rack })
-	loaded(t, first)
+	s.mu.Lock()
+	s.limits.engine = 10 * time.Second
+	s.mu.Unlock()
+	eventually(t, "the loss shows", func() bool { return !s.viewer.now().Rack })
+	loaded(t, s)
 	if len(seen.with("forgotten")) == 0 {
 		t.Error("the gateway never forgot the client, so this did not test the second request")
 	}
-	first.stop()
-	first.viewer.mu.Lock()
-	if slices.Contains(first.viewer.states, State{Problem: problemNoAddress}) {
+	s.stop()
+	s.viewer.mu.Lock()
+	if slices.Contains(s.viewer.states, State{Problem: problemNoAddress}) {
 		t.Error("waiting for the second request already counted as no address")
 	}
-	first.viewer.mu.Unlock()
-
-	second := runOn(t, r, Config{LocalPort: port}, 10*time.Second)
-	loaded(t, second)
+	s.viewer.mu.Unlock()
 	if n := r.Clients(); n != 1 {
 		t.Errorf("the gateway keeps %d clients, want 1", n)
 	}

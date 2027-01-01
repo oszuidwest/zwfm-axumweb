@@ -1,10 +1,9 @@
 "use strict";
-/* Last value and fixed text per object. When the console is lost all values expire.
+/* Last value per object. When the console is lost all values expire.
    Once it is back, whatever was not sent again is dropped: better unknown than old. */
 Axum.Store = class {
   constructor() {
     this.values = new Map();
-    this.labels = new Map();
     this.valueSubs = new Map();
     this.labelSubs = new Map();
     this.fresh = null;                       // keys that came in again after expiring
@@ -19,7 +18,7 @@ Axum.Store = class {
     for (const key of [...this.values.keys()]) {
       if (fresh.has(key)) continue;
       this.values.delete(key);
-      this.notify(this.valueSubs, key, undefined);
+      this.valueSubs.get(key)?.(undefined);
     }
   }
 
@@ -27,25 +26,21 @@ Axum.Store = class {
     const key = this.key(n, o);
     this.fresh?.add(key);
     this.values.set(key, v);
-    this.notify(this.valueSubs, key, v);
+    this.valueSubs.get(key)?.(v);
   }
   /* Remember our own operation without waking the listeners. */
   remember(n, o, v) { this.values.set(this.key(n, o), v); }
-  setLabel(n, o, text) {
+  watch(n, o, fn) {
     const key = this.key(n, o);
-    this.labels.set(key, text);
-    this.notify(this.labelSubs, key, text);
+    this.valueSubs.set(key, fn);
+    fn(this.values.get(key));
   }
 
-  notify(subs, key, v) { subs.get(key)?.forEach(fn => fn(v)); }
-  watch(n, o, fn) { this.subscribe(this.valueSubs, this.values, n, o, fn); }
-  watchLabel(n, o, fn) { this.subscribe(this.labelSubs, this.labels, n, o, fn); }
-  subscribe(subs, current, n, o, fn) {
-    const key = this.key(n, o);
-    if (!subs.has(key)) subs.set(key, []);
-    subs.get(key).push(fn);
-    fn(current.get(key));
+  /* Each object has one control. Fixed labels arrive after the panels are built. */
+  watchLabel(n, o, fn) {
+    this.labelSubs.set(this.key(n, o), fn);
+    fn(undefined);
   }
-  /* New list of panels: the panels are built again and subscribe again. */
-  clearPanels() { this.valueSubs.clear(); this.labelSubs.clear(); this.labels.clear(); }
+  setLabel(n, o, text) { this.labelSubs.get(this.key(n, o))?.(text); }
+  clearPanels() { this.valueSubs.clear(); this.labelSubs.clear(); }
 };

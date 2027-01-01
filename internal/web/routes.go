@@ -33,7 +33,7 @@ func (s *Server) routes() *http.ServeMux {
 	mux := http.NewServeMux()
 
 	// Without a login. Only /state says something about the panels, and nothing here about people.
-	for _, name := range []string{"/icon.png", "/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
+	for _, name := range []string{"/icon.png", "/css/app.css", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
 	mux.HandleFunc("GET /status", s.status)
@@ -102,13 +102,10 @@ func (s *Server) now() (src *source, state bridge.State, values []bridge.Update)
 	s.mu.Lock()
 	src = s.source
 	s.mu.Unlock()
-	var once sync.Once
-	first := make(chan struct{})
-	cancel := src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
-		once.Do(func() { state, values = now, all; close(first) })
-	})
-	defer cancel()
-	<-first
+	var once sync.Once // a change can follow before the cancel
+	src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
+		once.Do(func() { state, values = now, all })
+	})()
 	return src, state, values
 }
 

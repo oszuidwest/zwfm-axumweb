@@ -21,10 +21,9 @@ import (
 
 	"github.com/coder/websocket"
 
-	"github.com/oszuidwest/mambanet-go"
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
-	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
+	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
 )
 
 type operation struct {
@@ -33,11 +32,12 @@ type operation struct {
 	value  float64
 }
 
-// fakeSurface holds its lock while calling subscribers, like a real bridge may.
+// fakeSurface holds its lock while calling subscribers, like the bridge.
 type fakeSurface struct {
 	mu         sync.Mutex
 	state      bridge.State
 	values     []bridge.Update
+	labels     map[int]map[uint16]string // per panel number
 	subs       map[int]func(bridge.State, []bridge.Update)
 	nextSub    int
 	operations []operation
@@ -45,9 +45,9 @@ type fakeSurface struct {
 
 func (f *fakeSurface) Panels() []bridge.Panel {
 	return []bridge.Panel{
-		{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10},
-		{N: 2, Kind: "monitor", Title: "Monitor"},
-		{N: 3, Kind: "meter", Title: "Meters", Configured: true},
+		{N: 1, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10, Labels: f.labels[1]},
+		{N: 2, Kind: "monitor", Title: "Monitor", Labels: f.labels[2]},
+		{N: 3, Kind: "meter", Title: "Meters", Configured: true, Labels: f.labels[3]},
 	}
 }
 
@@ -95,22 +95,28 @@ func (f *fakeSurface) sent() []operation {
 
 type env struct {
 	*Server
-	surface *fakeSurface
-	url     string
-	log     *bytes.Buffer // read only after Close
+	surface   *fakeSurface
+	page, url string
+	login     *entra.Entra  // nil in demo mode
+	log       *bytes.Buffer // read only after Close
 }
 
-func start(t *testing.T, labels Labels, values ...bridge.Update) *env {
+func start(t *testing.T, labels map[int]map[uint16]string, values ...bridge.Update) *env {
+	t.Helper()
+	return serveTest(t, access.NewDemo(), labels, values)
+}
+
+func serveTest(t *testing.T, gate *access.Gate, labels map[int]map[uint16]string, values []bridge.Update) *env {
 	t.Helper()
 	e := &env{
-		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, subs: map[int]func(bridge.State, []bridge.Update){}},
+		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, labels: labels, subs: map[int]func(bridge.State, []bridge.Update){}},
 		log:     &bytes.Buffer{},
 	}
-	e.Server = New(e.surface, access.NewDemo(), labels, slog.New(slog.NewTextHandler(e.log, nil)))
+	e.Server = New(e.surface, gate, slog.New(slog.NewTextHandler(e.log, nil)))
 	h := httptest.NewServer(e.Server)
 	t.Cleanup(h.Close)
 	t.Cleanup(e.Close)
-	e.url = "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"
+	e.page, e.url = h.URL, "ws"+strings.TrimPrefix(h.URL, "http")+"/ws"
 	return e
 }
 
@@ -234,7 +240,7 @@ func (e *env) eventually(t *testing.T, limit time.Duration, want []operation) {
 
 func TestFirstMessages(t *testing.T) {
 	t.Parallel()
-	labels := Labels{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 3: {1055: "module"}, 9: {1024: "unknown panel"}}
+	labels := map[int]map[uint16]string{1: {1056: "PFL"}, 2: {1024: "CRM", 1087: "card"}, 3: {1055: "module"}}
 	e := start(t, labels,
 		bridge.Update{Panel: 1, Object: 1104, Value: 512.0},
 		bridge.Update{Panel: 1, Object: 1024, Value: "PRESENT."},
@@ -287,52 +293,22 @@ func TestFirstMessages(t *testing.T) {
 	}
 }
 
-func TestViewModeSendsNothingToTheConsole(t *testing.T) {
-	t.Parallel()
-	e := start(t, nil)
-	first, b := e.dial(t), e.dial(t)
-	first.mustOperate()
-	for range 2 { // before and after a refusal
-		b.sensor(1, 1040, 1)
-		b.mustAnswer("busy", false) // proves that the server handled the operation above
-	}
-	if got := e.surface.sent(); len(got) != 0 {
-		t.Errorf("console got %v", got)
-	}
-	e.Close()
-	if !strings.Contains(e.log.String(), "view mode") {
-		t.Error("ignored operation is not in the log")
-	}
-}
-
 // A browser that is already connected gets the panels when the console is found.
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
-	w := NewWaiting()
-	s := New(w, access.NewDemo(), nil, slog.New(slog.DiscardHandler))
-	h := httptest.NewServer(s)
-	t.Cleanup(h.Close)
-	t.Cleanup(s.Close)
-	b := (&env{url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}).dial(t)
+	s := start(t, map[int]map[uint16]string{1: {1056: "PFL"}}, bridge.Update{Panel: 1, Object: 1104, Value: 512.0})
+	s.Use(bridge.Waiting("searching"))
+	b := s.dial(t)
 	b.until("searching", func(m message) bool { return m.T == "status" && !m.Rack && m.Problem == "searching" })
 	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
 		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
 	}
-	w.Report("not-found")
+	s.Use(bridge.Waiting("not-found"))
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
 	b.mustAnswer("no-console", false)
 
-	w.mu.Lock()
-	late := w.subscribers[0]
-	w.mu.Unlock()
 	b.seen = nil
-	surface := &fakeSurface{
-		state:  bridge.State{Rack: true},
-		values: []bridge.Update{{Panel: 1, Object: 1104, Value: 512.0}},
-		subs:   map[int]func(bridge.State, []bridge.Update){},
-	}
-	s.Use(surface, Labels{1: {1056: "PFL"}})
-	late(bridge.State{Problem: "late"}, nil) // the old surface may still finish a call
+	s.Use(s.surface)
 	b.until("value", func(m message) bool { return m.T == "set" && m.V == 512.0 })
 
 	var order []string
@@ -346,8 +322,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	if got, want := slices.Compact(order), []string{"panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
-	if list := b.seen[0].V.([]any); len(list) != len(surface.Panels()) {
-		t.Errorf("%d panels, want %d", len(list), len(surface.Panels()))
+	if list := b.seen[0].V.([]any); len(list) != len(s.surface.Panels()) {
+		t.Errorf("%d panels, want %d", len(list), len(s.surface.Panels()))
 	}
 	if !last.Rack || last.Problem != "" || last.Operating {
 		t.Errorf("last status %+v, want the new console in view mode", last)
@@ -355,15 +331,16 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	b.mustOperate()
 	b.sensor(1, 1104, 5)
 	b.sensor(1, 1040, 1)
-	(&env{surface: surface}).eventually(t, time.Second, []operation{{1, 1104, 5}, {1, 1040, 1}})
+	s.eventually(t, time.Second, []operation{{1, 1104, 5}, {1, 1040, 1}})
 
 	// The panels change while button 1040 is held.
 	next := &fakeSurface{subs: map[int]func(bridge.State, []bridge.Update){}}
-	s.Use(next, nil)
-	(&env{surface: surface}).eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
+	s.Use(next)
+	s.eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "changed" })
-	b.sensor(1, 1040, 1)              // a repeat that was on its way
-	b.mustAnswer("no-console", false) // nobody operates a console that is not there yet
+	s.surface.publish(bridge.State{Rack: true}) // nobody listens to the old one any more
+	b.sensor(1, 1040, 1)                        // a repeat that was on its way
+	b.mustAnswer("no-console", false)           // nobody operates a console that is not there yet
 	if got := next.sent(); len(got) != 0 {
 		t.Errorf("new console got %v", got)
 	}
@@ -379,7 +356,7 @@ func TestConsoleDropsOutWhileAButtonIsHeld(t *testing.T) {
 	other.until("busy", func(m message) bool { return m.T == "status" && m.Busy })
 	b.seen = nil
 
-	// The bridge may hold its lock here, so publish must not wait for Server.mu.
+	// The bridge holds its lock here, so publish must not wait for Server.mu.
 	// The first status already has operating false; the loop below checks that.
 	e.mu.Lock()
 	e.surface.publish(bridge.State{Problem: "no-connection"})
@@ -410,6 +387,13 @@ func TestTakeover(t *testing.T) {
 	e := start(t, nil)
 	first, second := e.dial(t), e.dial(t)
 	first.mustOperate()
+	for range 2 { // view mode before and after a refusal
+		second.sensor(1, 1040, 1)
+		second.mustAnswer("busy", false)
+	}
+	if got := e.surface.sent(); len(got) != 0 {
+		t.Errorf("console got %v in view mode", got)
+	}
 	first.sensor(1, 1040, 1)
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}})
 
@@ -427,6 +411,10 @@ func TestTakeover(t *testing.T) {
 	second.sensor(1, 1041, 0)
 	// The release of the first browser comes before anything of the second.
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
+	e.Close()
+	if !strings.Contains(e.log.String(), "view mode") {
+		t.Error("ignored operation is not in the log")
+	}
 }
 
 // The others see what the operator uses, and again with every repeat of what is held. The
@@ -687,25 +675,5 @@ func TestOtherOriginIsRefused(t *testing.T) {
 	}
 	if response == nil || response.StatusCode != http.StatusForbidden {
 		t.Errorf("refused with %v, want 403", err)
-	}
-}
-
-// The button numbers in this package must equal the object tables.
-func TestButtonsMatchThePanels(t *testing.T) {
-	t.Parallel()
-	for name, versions := range map[string][]byte{"fader": {1, 2}, "monitor": {1, 2}, "meter": {8}} {
-		for _, firmware := range versions {
-			kind, ok := panel.Lookup(name, firmware)
-			if !ok {
-				t.Fatalf("no table for %s firmware %d", name, firmware)
-			}
-			for i, o := range kind.Objects {
-				number := mambanet.FirstObject + uint16(i)
-				want := o.Sensor.Type == mambanet.State && !panel.Hidden(name, number)
-				if got := isButton(name, number); got != want {
-					t.Errorf("%s firmware %d: isButton(%d) is %v", name, firmware, number, got)
-				}
-			}
-		}
 	}
 }

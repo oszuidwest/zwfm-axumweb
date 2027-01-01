@@ -37,9 +37,7 @@ type client struct {
 	meDue     bool
 	people    []visitor // who has the page open
 	peopleDue bool
-	source    *source
-	helloDue  bool // panels and labels
-	known     bool // the first state of this source has arrived
+	hello     []any // panels and labels due with the first update
 	state     bridge.State
 	rackLost  bool // the console was away since the last status
 	operating bool
@@ -53,54 +51,47 @@ type client struct {
 // follow subscribes to a source and forgets everything of the previous one.
 // Server.mu is held.
 func (c *client) follow(src *source) {
-	c.mu.Lock()
-	c.source, c.helloDue, c.known = src, true, false
-	clear(c.sets)
-	clear(c.touches)
-	c.signal()
-	c.mu.Unlock()
+	first := true
 	c.unsubscribe = src.surface.Subscribe(func(state bridge.State, updates []bridge.Update) {
-		c.update(src, state, updates)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if first {
+			first = false
+			c.hello, c.statusDue = src.hello, true
+			clear(c.sets)
+			clear(c.touches)
+		}
+		if state != c.state {
+			c.statusDue = true
+		}
+		if !state.Rack {
+			clear(c.sets) // stale
+			c.rackLost = true
+			c.operating = false // Server.watch does the rest
+			select {
+			case c.gone <- struct{}{}:
+			default:
+			}
+		}
+		c.state = state
+		for _, u := range updates {
+			if panel.Hidden(src.kinds[u.Panel], u.Object) {
+				continue
+			}
+			if v, ok := u.Value.(float64); ok && (math.IsNaN(v) || math.IsInf(v, 0)) {
+				continue // JSON cannot hold these
+			}
+			c.sets[key{u.Panel, u.Object}] = u.Value
+		}
+		c.signal()
 	})
-}
-
-// update receives the state and values of a source. It never blocks.
-func (c *client) update(src *source, state bridge.State, updates []bridge.Update) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if src != c.source { // a last call from the previous source
-		return
-	}
-	if !c.known || state != c.state {
-		c.statusDue = true
-	}
-	if !state.Rack {
-		clear(c.sets) // stale
-		c.rackLost = true
-		c.operating = false // Server.watch does the rest
-		select {
-		case c.gone <- struct{}{}:
-		default:
-		}
-	}
-	c.known, c.state = true, state
-	for _, u := range updates {
-		if panel.Hidden(src.kinds[u.Panel], u.Object) {
-			continue
-		}
-		if v, ok := u.Value.(float64); ok && (math.IsNaN(v) || math.IsInf(v, 0)) {
-			continue // JSON cannot hold these
-		}
-		c.sets[key{u.Panel, u.Object}] = u.Value
-	}
-	c.signal()
 }
 
 // hasConsole reports whether the console is there, as far as this browser knows.
 func (c *client) hasConsole() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.known && c.state.Rack
+	return c.state.Rack
 }
 
 // setOperator tells the browser who operates, with a notice if there is one.
@@ -114,7 +105,9 @@ func (c *client) setOperator(operating, busy bool, notice string) {
 }
 
 // setMe tells the browser who is looking, when that is news.
-func (c *client) setMe(me meMessage) {
+func (c *client) setMe(gate *access.Gate, user access.User) {
+	settings := gate.Store().Settings()
+	me := meMessage{"me", user.Name, user.Role, settings.Station, settings.Color, gate.Demo()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.me != me {
@@ -173,13 +166,8 @@ func (c *client) take() []any {
 		messages = append(messages, plainMessage{"people", c.people})
 		c.peopleDue = false
 	}
-	if c.helloDue {
-		messages = append(messages, c.source.hello...)
-		c.helloDue = false
-	}
-	if !c.known {
-		return messages
-	}
+	messages = append(messages, c.hello...)
+	c.hello = nil
 	if c.statusDue {
 		status := statusMessage{"status", c.state.Rack, c.operating, c.busy, c.state.Problem}
 		if c.rackLost && status.Rack { // gone and back within one frame: old values are stale

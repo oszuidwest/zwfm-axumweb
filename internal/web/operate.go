@@ -13,18 +13,6 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
-// isButton reports whether value 1 means pressed. For a fader or encoder it
-// is just a position or a step.
-func isButton(kind string, object uint16) bool {
-	switch kind {
-	case "fader": // switches of encoders, other switches, fader touch
-		return object >= 1036 && object <= 1071 || object >= 1108 && object <= 1111
-	case "monitor": // switches, encoder switch, jumper
-		return object >= 1024 && object <= 1077 || object == 1079 || object == 1085
-	}
-	return false
-}
-
 // join adds a browser, always in view mode. It fails when the server is closing.
 func (s *Server) join(c *client) bool {
 	s.mu.Lock()
@@ -46,9 +34,10 @@ func (s *Server) leave(c *client) {
 	delete(s.clients, c)
 	c.unsubscribe()
 	if s.operator == c {
-		s.setOperator(nil, "")
+		s.setOperator(nil, "") // tells the people too
+	} else {
+		s.tellPeople()
 	}
-	s.tellPeople()
 }
 
 // tellPeople tells every browser who has the page open. A person with more than one
@@ -142,16 +131,18 @@ func (s *Server) recheck(c *client) bool {
 		s.setOperator(nil, "no-right")
 	}
 	if ok {
-		c.setMe(s.who(user))
-		c.user = user
-		s.tellPeople()
+		c.setMe(s.gate, user)
+		if user != c.user {
+			c.user = user
+			s.tellPeople()
+		}
 	}
 	return ok
 }
 
 // watch ends operating when the console drops out, so that nobody operates by
 // surprise when it is back, and when a held button gets no more repeats: then the
-// page hangs or is gone. The first is not done in client.update, because that must
+// page hangs or is gone. The first is not done in the subscription callback, because that must
 // not take s.mu.
 func (s *Server) watch(ctx context.Context, c *client) {
 	tick := time.NewTicker(s.holdWait / 10)
@@ -210,7 +201,7 @@ func (s *Server) sensor(c *client, m request) {
 			other.setTouch(k, c.user.Name)
 		}
 	}
-	if isButton(kind, m.O) {
+	if panel.Button(kind, m.O) {
 		_, held := c.pressed[k]
 		if value == 0 {
 			delete(c.pressed, k)

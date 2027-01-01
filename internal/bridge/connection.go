@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
@@ -18,7 +19,10 @@ const (
 	writeTimeout = 5 * time.Second
 )
 
-// connection is a UDP socket for the gateway of the console.
+// connection is a UDP socket for the gateway of the console. mambanet.Conn does not fit here:
+// it closes the socket on a read error, before the bridge has sent the releases that are still
+// waiting, and hands over the messages of one read separately. Between an on and an off of one
+// button the bridge could then send a release that switches it on again.
 type connection struct {
 	conn net.Conn
 	// received gives the messages of each read and is closed when reading ends;
@@ -29,6 +33,9 @@ type connection struct {
 
 // dial opens a socket that sends from localPort, unless that is 0.
 func dial(ctx context.Context, address string, localPort int) (*connection, error) {
+	if _, _, err := net.SplitHostPort(address); err != nil {
+		address = net.JoinHostPort(address, strconv.Itoa(mambanet.Port))
+	}
 	d := net.Dialer{Timeout: dialTimeout, LocalAddr: &net.UDPAddr{Port: localPort}}
 	conn, err := d.DialContext(ctx, "udp", address)
 	if call, ok := errors.AsType[*os.SyscallError](err); ok && call.Syscall == "bind" {

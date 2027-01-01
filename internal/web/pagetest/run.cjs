@@ -4,16 +4,14 @@
 
      NODE_PATH=/path/to/node_modules node internal/web/pagetest/run.cjs
 
-   SHOTS=/some/folder also saves screenshots there. The script serves the static folder
-   itself on a free port of 127.0.0.1. The parts are independent and run side by side. */
+   SHOTS=/some/folder also saves screenshots there. All pages come from the program itself.
+   The parts are independent and run side by side. */
 "use strict";
-const fs = require("fs"), http = require("http"), os = require("os"), path = require("path");
+const fs = require("fs"), os = require("os"), path = require("path");
 const { execFileSync, spawn } = require("child_process");
 const { chromium } = require("playwright");
 
-const ROOT = path.join(__dirname, "../static");
 const SHOTS = process.env.SHOTS;
-const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
 
 const COUGH = 'button[aria-label="Cough, strip 1"]', TALK = 'button[aria-label="Talk, strip 5"]';
 const ENCODER_UP = 'button[aria-label="Encoder up, strip 1"]';
@@ -31,7 +29,8 @@ function withoutRepeats(sensors) {
   });
 }
 
-let browser, address, program;
+let browser, program;
+const errors = [];
 
 /* Builds the program and starts its demo on a free port. */
 async function startProgram() {
@@ -46,15 +45,16 @@ async function startProgram() {
   return { address, stop() { child.kill(); fs.rmSync(folder, { recursive: true, force: true }); } };
 }
 
-async function open(query = "?demo", { mock, clock, base = address, ...options } = {}) {
+async function open(query = "?demo", { mock, clock, ...options } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "en-GB", ...options });
   const p = await ctx.newPage();
-  p.errors = []; p.hosts = new Set();
-  p.on("pageerror", e => p.errors.push(e.message));
+  p.hosts = new Set();
+  p.on("pageerror", e => errors.push(`${p.url()}: ${e.stack}`));
   p.on("request", r => p.hosts.add(new URL(r.url()).host));
   if (mock) await mock.attach(p);
+  if (query.startsWith("?demo")) await p.route("**/js/link.js", route => route.fulfill({ path: path.join(__dirname, "simulator.js") }));
   if (clock) await p.clock.install();
-  await p.goto(base + query);
+  await p.goto(program.address + query);
   await p.waitForTimeout(800);
   p.sensors = () => p.evaluate(() => Axum.sim.log.filter(m => m.t === "sensor").map(m => [m.n, m.o, m.v]));
   p.sent = async () => withoutRepeats(await p.sensors());
@@ -158,7 +158,7 @@ const parts = {
     check("held button: pressed, repeated about every half second, one 0 at the end", /^1{3,}0$/.test(values) && gap < 1000, [values, gap]);
 
     const was = await p.fader(0), [x, y] = await p.at(".fader");
-    await p.evaluate(() => { const s = Axum.sim, sensor = s.sensor; s.sensor = (n, o, v) => { if (o !== 1104) sensor.call(s, n, o, v); }; });
+    await p.evaluate(() => { const s = Axum.sim, set = s.set; s.set = (n, o, v) => { if (o !== 1104) set.call(s, n, o, v); }; });
     await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 60, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
     const moved = await p.fader(0);
     await p.waitForTimeout(1200);
@@ -168,7 +168,6 @@ const parts = {
     await p.press(ENCODER_UP); await p.waitForTimeout(900);
     check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => steps) === 1, await p.evaluate(() => steps));
     await p.mouse.up();
-    check("no errors in the page", !p.errors.length, p.errors);
   },
 
   async "Fader"(check) {
@@ -196,7 +195,7 @@ const parts = {
     await p.mouse.move(x, y + 60, { steps: 12 }); await p.waitForTimeout(80);
     const seen = await p.evaluate(() => seen);
     check("dragging keeps following the finger", seen.length > 3 && seen.every((v, i) => !i || v > seen[i - 1]) && Math.abs(seen.at(-1) - mine - 40 * perPixel) < 3, seen);
-    await p.evaluate(() => { clearInterval(inject); Axum.sim.modules[0].pos = 300; Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
+    await p.evaluate(() => { clearInterval(inject); Axum.sim.set(1, 1104, 300); }); await p.waitForTimeout(40);
     await p.mouse.up(); await p.waitForTimeout(500);
     check("after letting go: last position of the console (300)", await p.fader(0) === 300, await p.fader(0));
     check("touch ends with 0", same((await p.sent()).at(-1), [1, 1108, 0]), (await p.sent()).at(-1));
@@ -207,49 +206,26 @@ const parts = {
     check("arrow key: touch, a step of 8, touch released", same(await p.sent(), [[1, 1108, 1], [1, 1104, last - 8], [1, 1108, 0]]), await p.sent());
   },
 
-  async "Connection lost while operating"(check) {
-    const p = await open();
-    await p.operate(); await p.clear();
-    await p.press(COUGH); await p.waitForTimeout(50);
-    await p.evaluate(() => Axum.sim.drop(1500)); await p.waitForTimeout(150);
-    check("page reports the loss, button released, operating off", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0, await p.mode());
-    check("switch is blocked", await p.isDisabled("#mode"));
-    check("console has released", await p.evaluate(() => Axum.sim.values.get("1:1060")) === 0);
-    await p.shot("1440-connection-lost");
-    await p.mouse.up(); await p.mouse.down(); await p.mouse.up();
-    await p.waitForTimeout(1700);
-    check("back, view-only", await p.mode() === "view/ok", await p.mode());
-    check("nothing sent afterwards", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
-
-    await p.operate();
-    const [x, y] = await p.at(".fader");
-    await p.clear();
-    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 40, { steps: 4 });
-    await p.evaluate(() => { Axum.sim.drop(600); Axum.sim.modules[0].pos = 222; Axum.sim.set(1, 1104, 222); });
-    const count = (await p.sensors()).length;
-    await p.mouse.move(x, y - 90, { steps: 4 }); await p.waitForTimeout(1200);
-    check("fader held during the loss: then the console's position, nothing sent afterwards", await p.fader(0) === 222 && (await p.sensors()).length === count, [await p.fader(0), count, await p.sensors()]);
-    await p.mouse.up();
-  },
-
   async "Console lost, taken over"(check) {
-    const p = await open(), start = await p.fader(0);
-    await p.operate(); await p.clear();
+    const mock = new Mock([{ t: "panels", v: [FADERS, { ...FADERS, n: 2 }] }, label(1060, "Talk", 2), status(), set(1104, 815)],
+      msg => [status({ operating: msg.v })]);
+    const p = await open("", { mock }), start = await p.fader(0);
+    await p.operate();
     await p.press(TALK);
-    await p.evaluate(() => Axum.sim.rackLoss(900)); await p.waitForTimeout(150);
+    mock.send(status({ rack: false, problem: "no-connection" })); await p.waitForTimeout(150);
     check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
-    await p.mouse.up(); await p.waitForTimeout(1000);
+    await p.mouse.up(); mock.send(status(), set(1104, 815)); await p.waitForTimeout(100);
     check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
-    await p.operate(); await p.evaluate(() => Axum.sim.takenOver()); await p.waitForTimeout(80);
+    await p.operate(); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
     check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
     check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
     await p.click("#ask-ok"); await p.waitForTimeout(250);
-    check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && await p.evaluate(() => Axum.sim.log.filter(m => m.t === "operate").at(-1).takeover) === true);
+    check("taking over works and sends takeover:true", await p.mode() === "operate/ok" && mock.got.at(-1).takeover === true);
     await p.click("#mode"); await p.waitForTimeout(80);
     check("switched off by the user: no message", await p.mode() === "view/ok" && await p.isHidden("#notice"));
-    check("no errors, no requests to other hosts", !p.errors.length && p.hosts.size === 1, [p.errors, [...p.hosts]]);
+    check("no requests to other hosts", p.hosts.size === 1, [...p.hosts]);
   },
 
   async "Two minutes without use"(check) {
@@ -304,7 +280,7 @@ const parts = {
   async "WebSocket"(check) {
     const mock = new Mock([{ t: "panels", v: [FADERS] }, label(1056, "PFL"), status(), set(1104, 512)],
       msg => [status({ operating: msg.v })]);
-    const p = await open("", { mock }), { got, sockets } = mock;
+    const p = await open("", { mock, clock: true }), { got, sockets } = mock;
     check("view-only with the values of the first frame", await p.mode() === "view/ok" && await p.fader(0) === 512, [await p.mode(), await p.fader(0)]);
     check("a fader without a value is unknown", await p.evaluate(() => document.querySelectorAll(".fader")[1].classList.contains("unknown")));
     await p.operate(); got.length = 0;
@@ -312,15 +288,25 @@ const parts = {
     check("sensor in the right format", got.length > 0 && got.every(msg => same(msg, { t: "sensor", n: 1, o: 1056, v: 1 })), got);
     await sockets.at(-1).close(); await p.waitForTimeout(100);
     check("socket closes while pressing: released and out of date", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0);
-    await p.mouse.up(); await p.waitForTimeout(1200);
+    check("switch is blocked", await p.isDisabled("#mode"));
+    await p.shot("1440-connection-lost");
+    await p.mouse.up(); await p.mouse.down(); await p.mouse.up(); await p.waitForTimeout(1200);
     check("new socket, view-only, nothing sent afterwards", sockets.length === 2 && await p.mode() === "view/ok" && same(mock.sent(), [[1, 1056, 1]]), [sockets.length, got]);
+    await p.operate(); got.length = 0;
+    const [x, y] = await p.at(".fader");
+    await p.mouse.move(x, y); await p.mouse.down(); await p.mouse.move(x, y - 40, { steps: 4 });
+    mock.first = [{ t: "panels", v: [FADERS] }, status(), set(1104, 222)];
+    await sockets.at(-1).close(); await p.waitForTimeout(100);
+    const count = got.length;
+    await p.mouse.move(x, y - 90, { steps: 4 }); await p.waitForTimeout(1200);
+    check("fader held during the loss: then the console's position, nothing sent afterwards", count > 0 && await p.fader(0) === 222 && got.length === count, [await p.fader(0), count, got]);
+    await p.mouse.up();
     await p.operate(); await p.press(".fader");
     await p.waitForTimeout(7000);
-    check("alive keeps the connection", sockets.length === 2 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
-    mock.silent = true; await p.waitForTimeout(6800);
-    check("program goes silent: loss reported within 7 s", sockets.length >= 3 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
+    check("alive keeps the connection", sockets.length === 3 && await p.mode() === "operate/ok", [sockets.length, await p.mode()]);
+    mock.silent = true; await p.clock.fastForward(6800); await p.waitForTimeout(100);
+    check("program goes silent: loss reported within 7 s", sockets.length >= 4 || (await p.mode()).endsWith("lost"), [sockets.length, await p.mode()]);
     await p.mouse.up();
-    check("no errors", !p.errors.length, p.errors);
   },
 
   async "List of panels"(check) {
@@ -363,7 +349,6 @@ const parts = {
     check("other panels and a lost console in one message: the meters do not show the old level", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)");
     check("button without a label: blank but with a name", await p.evaluate(() => { const b = document.querySelector(".sw"); return b.innerText.trim() === "" && b.getAttribute("aria-label") === "Button 1, strip 1"; }));
     check("strips count on past an empty panel", await p.locator('[aria-label="Fader strip 9"]').count() === 1);
-    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Codes, lamps and colours"(check) {
@@ -404,7 +389,6 @@ const parts = {
     reply = () => [status({ rack: false, problem: "no-connection" })];
     await send(status({ rack: false, operating: true, problem: "no-connection" }));
     check("console lost while the program still counts us as operator: the page hands back", await p.mode() === "view/lost" && mock.got.some(msg => msg.t === "operate" && msg.v === false), mock.got);
-    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Drawing"(check) {
@@ -488,7 +472,6 @@ const parts = {
     await p.shot("me-600");
     await mock.sockets.at(-1).close({ code: 4401 }); await p.waitForURL("**/login", { timeout: 3000 }).catch(() => {});
     check("not logged in any more: to the login page", p.url().endsWith("/login"), p.url());
-    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Who else is there"(check) {
@@ -566,7 +549,6 @@ const parts = {
     }
     await mock.sockets.at(-1).close(); await p.waitForTimeout(100);
     check("connection lost: no list", await p.isHidden("#people"));
-    check("no errors", !p.errors.length, p.errors);
     await p.context().close();
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
@@ -579,11 +561,11 @@ const parts = {
     busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
     const together = await places();
     busy.send(people(operating)); await q.waitForTimeout(150);
-    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone && !q.errors.length, q.errors);
+    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone);
   },
 
   async "Management page"(check) {
-    const p = await open("manage", { base: program.address, locale: "nl-NL" });
+    const p = await open("manage", { locale: "nl-NL" });
     const posts = [];
     p.on("request", r => { if (r.method() === "POST") posts.push([new URL(r.url()).pathname, r.postData()]); });
     const role = who => `form[id="people/${who}/role"]`, first = p.locator(".manage ul li", { hasText: "demo@example.org" });
@@ -617,7 +599,7 @@ const parts = {
 
     /* The login page only shows up in a browser where nobody is logged in any more. */
     const other = await p.context().newPage();
-    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/objects.js"></script><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
+    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
     await p.fill("#station", "Left behind");
     const again = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
     await other.goto(program.address + "login");
@@ -650,7 +632,6 @@ const parts = {
     const saved = await p.evaluate(() => fetch("/manage/settings/console", { method: "POST", body: new URLSearchParams({ value: "192.0.2.1" }) }).then(answer => answer.url));
     await p.goto(program.address); await p.waitForTimeout(3000);
     check("the demo never leaves its own console, whatever address is saved", saved.endsWith("/manage") && await p.evaluate(() => document.body.dataset.conn) === "ok");
-    check("no errors", !p.errors.length, p.errors);
   },
 
   async "Languages and names"(check) {
@@ -664,7 +645,7 @@ const parts = {
     check("every control has a name", await p.evaluate(() => [...document.querySelectorAll("button, [role=slider], input")].every(e => (e.getAttribute("aria-label") || e.innerText || e.textContent || e.labels?.[0]?.textContent || "").trim())));
     await p.context().close();
     const q = await open("?demo&meters=0");
-    check("without a meter panel: no meters on the page", await q.locator(".meters").count() === 0 && await q.locator("#toggles button").count() === 5 && !q.errors.length, q.errors);
+    check("without a meter panel: no meters on the page", await q.locator(".meters").count() === 0 && await q.locator("#toggles button").count() === 5);
   },
 
   async "Layouts"(check) {
@@ -674,9 +655,7 @@ const parts = {
       for (const [width, height, query] of cases.filter((_, i) => i % 2 === half)) {
         const p = await open("?demo" + query, { viewport: { width, height } });
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
-        check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height && !p.errors.length, [size, p.errors]);
-        await p.evaluate(() => { for (const n of Axum.sim.meterPanels) for (const [o, v] of [["endEnabled", 1], ["micTimer", 1], ["countDown", 30]]) Axum.sim.set(n, Axum.METER[o], v); });
-        await p.waitForTimeout(50);
+        check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height, size);
         const times = await p.evaluate(() => [...document.querySelectorAll(".meters:not([hidden])")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
         await p.shot(width + query.replace(/[&=#,]/g, "-"));
@@ -705,12 +684,6 @@ const last = {
 
 (async () => {
   const began = Date.now();
-  const server = http.createServer((request, response) => {
-    const file = path.join(ROOT, new URL(request.url, "http://localhost").pathname.replace(/\/$/, "/index.html"));
-    fs.readFile(file, (error, data) => { response.writeHead(error ? 404 : 200, { "Content-Type": TYPES[path.extname(file)] || "application/octet-stream" }); response.end(data); });
-  });
-  await new Promise(done => server.listen(0, "127.0.0.1", done));
-  address = `http://127.0.0.1:${server.address().port}/`;
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   program = await startProgram();
   browser = await chromium.launch();
@@ -725,9 +698,9 @@ const last = {
   await Promise.all(Object.entries(parts).map(run));
   await Promise.all(browser.contexts().map(ctx => ctx.close()));
   await Promise.all(Object.entries(last).map(run));
+  await run(["All pages", check => check("no errors", !errors.length, errors)]);
 
   await browser.close();
-  server.close();
   program.stop();
   console.log(`${passed} passed, ${failed} failed, ${((Date.now() - began) / 1000).toFixed(0)} s`);
   process.exitCode = failed ? 1 : 0;

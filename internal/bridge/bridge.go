@@ -3,7 +3,6 @@
 package bridge
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/internal/panel"
 )
 
@@ -58,41 +58,21 @@ type limits struct {
 
 // Config tells which console to use and which panels to be.
 type Config struct {
-	Address string // host:port of the gateway
+	Address string // of the gateway, with or without the UDP port
 	// LocalPort is the UDP port to send from; 0 means any. It must be
 	// fixed for a real console. The gateway has 999 places for UDP clients, uses one
 	// for every address and port that sends something, never frees it if no node got
 	// an address there, and crashes when there is no place left (if_udp.c:285-296).
 	LocalPort int
-	Panels    []PanelConfig
-}
-
-// PanelConfig is one software panel. The console keeps its assignments per kind,
-// unique id and firmware version, so these must be the ones known to the console.
-type PanelConfig struct {
-	Kind     string // "fader", "monitor" or "meter"
-	Unique   uint16 // unique id, the same as that of the hardware panel
-	Firmware byte   // major version
-	Title    string // for the page
-	// Name is the name of the software panel in the database of the console. The
-	// address server asks for it and stores the answer (ap/address/main.c:206-235),
-	// so another name would overwrite the one the station chose.
-	Name       string
-	Configured bool // the console has functions assigned to it
-	Top        int  // only passed on in Panel
+	// Panels are the software panels to be. The console keeps its assignments per kind,
+	// unique id and firmware version, so these must be the ones known to the console.
+	Panels []discover.Panel
 }
 
 // parentIdentity is the node the website of the console shows the panels under. It differs
 // from that of D&R's Windows program, to tell the two apart there. The panels themselves
 // have the numbers of D&R, because the console ties their functions to those.
 var parentIdentity = mambanet.Identity{Manufacturer: 0x7FFF, Product: 0x4157, Unique: 1}
-
-func newParent() *mambanet.Node {
-	return &mambanet.Node{
-		Identity: parentIdentity, Parent: parentIdentity,
-		Name: "Axumweb", Description: "Axum panels in the browser",
-	}
-}
 
 // node is one panel on the connection.
 type node struct {
@@ -147,9 +127,9 @@ type Bridge struct {
 
 	panels []Panel
 
-	mu     sync.Mutex
-	parent *mambanet.Node
-	nodes  []*node // the configured panels
+	mu    sync.Mutex
+	all   []*mambanet.Node // parent followed by the configured panels
+	nodes []*node          // the configured panels
 
 	// About the current connection.
 	connected bool
@@ -167,27 +147,33 @@ type Bridge struct {
 	other       time.Time // last sign of another program with our identity, or zero
 	state       State
 	out         []mambanet.Message
-	subscribers map[*subscriber]bool
+	subscribers map[*func(State, []Update)]bool
 }
 
 var _ Surface = (*Bridge)(nil)
 
-// New makes the bridge; nothing is sent before Run. The panels get the numbers 1, 2
+// Waiting returns a bridge without panels, for as long as the console is not found. problem
+// is the code of the protocol that says why.
+func Waiting(problem string) *Bridge {
+	return &Bridge{state: State{Problem: problem}, subscribers: map[*func(State, []Update)]bool{}}
+}
+
+// New makes the bridge; nothing is sent before Start. The panels get the numbers 1, 2
 // and so on in the order of config.Panels.
 //
 // A panel that is not configured is in Panels but never announced, because the
 // console stores every node it hears and has nothing to tell to this one. A panel
 // this program has no object table for is left out, and its number stays unused.
-func New(config Config, logger *slog.Logger) (*Bridge, error) {
+func New(config Config, logger *slog.Logger) *Bridge {
 	b := &Bridge{
 		address: config.Address, localPort: config.LocalPort, log: logger, wake: make(chan struct{}, 1),
-		retryFirst:  time.Second,
-		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
-		parent:      newParent(),
-		subscribers: map[*subscriber]bool{},
-	}
-	if config.Address == "" {
-		return nil, errors.New("console address is missing")
+		retryFirst: time.Second,
+		limits:     limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
+		all: []*mambanet.Node{{
+			Identity: parentIdentity, Parent: parentIdentity,
+			Name: "Axumweb", Description: "Axum panels in the browser",
+		}},
+		subscribers: map[*func(State, []Update)]bool{},
 	}
 	for i, p := range config.Panels {
 		kind, ok := panel.Lookup(p.Kind, p.Firmware)
@@ -201,28 +187,26 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 			logger.Info("panel is not set up on the console", "panel", i+1, "title", p.Title)
 			continue
 		}
-		if p.Unique == 0 {
-			return nil, fmt.Errorf("panel %d (%s) has no unique id", i+1, p.Title)
-		}
-		if slices.ContainsFunc(b.nodes, func(o *node) bool { return o.Identity == n.Identity }) {
-			return nil, fmt.Errorf("panel %d (%s) is in the list twice", i+1, p.Title)
-		}
 		n.OnActuator = func(number uint16, v mambanet.Value) { b.actuator(n, number, v) }
 		b.nodes = append(b.nodes, n)
+		b.all = append(b.all, &n.Node)
 	}
 	if len(b.nodes) == 0 {
 		logger.Error("no panel is set up on the console, so there is nothing to connect for")
 		b.state.Problem = problemNoPanels
 	}
-	return b, nil
+	return b
 }
 
-func newNode(number int, p PanelConfig, kind panel.Kind) *node {
+func newNode(number int, p discover.Panel, kind panel.Kind) *node {
 	return &node{
-		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top},
+		panel:  Panel{N: number, Kind: p.Kind, Title: p.Title, Configured: p.Configured, Top: p.Top, Labels: p.Labels},
 		values: map[uint16]any{}, faders: map[uint16]int{}, pressed: map[uint16]bool{}, held: map[uint16]bool{},
 		Identity: mambanet.Identity{Manufacturer: 1, Product: kind.Product, Unique: p.Unique},
-		Parent:   parentIdentity, Description: kind.Description, Name: cmp.Or(p.Name, p.Title),
+		// The address server asks for the name and stores the answer (ap/address/main.c:206-235),
+		// so another one than in its database would overwrite the one the station chose.
+		Name:   cmp.Or(p.Name, p.Title),
+		Parent: parentIdentity, Description: kind.Description,
 		Firmware: p.Firmware, Objects: kind.Objects,
 	}
 }
@@ -230,9 +214,37 @@ func newNode(number int, p PanelConfig, kind panel.Kind) *node {
 // Panels implements Surface.
 func (b *Bridge) Panels() []Panel { return slices.Clone(b.panels) }
 
-// Run keeps the connection open until ctx ends, and then releases the pressed buttons.
-// Without a configured panel it does not connect at all.
-func (b *Bridge) Run(ctx context.Context) {
+// Subscribe implements Surface.
+func (b *Bridge) Subscribe(f func(State, []Update)) (cancel func()) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var values []Update
+	if b.state.Rack {
+		values = b.known()
+	}
+	b.subscribers[&f] = true
+	f(b.state, values)
+	return func() {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		delete(b.subscribers, &f)
+	}
+}
+
+// Start connects with the console and keeps the connection open. stop releases the pressed
+// buttons and waits until the connection is closed.
+func (b *Bridge) Start() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() { b.run(ctx) })
+	return func() {
+		cancel()
+		running.Wait()
+	}
+}
+
+// run connects again and again until ctx ends. Without a configured panel it does not connect at all.
+func (b *Bridge) run(ctx context.Context) {
 	if len(b.nodes) == 0 {
 		<-ctx.Done()
 		return
@@ -324,15 +336,6 @@ func (b *Bridge) outgoing() []mambanet.Message {
 
 // The methods below need the mutex.
 
-// all returns the parent and the panels.
-func (b *Bridge) all() []*mambanet.Node {
-	list := []*mambanet.Node{b.parent}
-	for _, n := range b.nodes {
-		list = append(list, &n.Node)
-	}
-	return list
-}
-
 // register starts again without addresses. The next tick announces every node as
 // invalid, so the engine forgets it and sends its full state once it is back. The
 // address server ignores a request within 5 seconds of the last message of that
@@ -342,7 +345,7 @@ func (b *Bridge) all() []*mambanet.Node {
 // answer to the first request gets lost (udp_free_addr).
 func (b *Bridge) register() {
 	b.out = nil
-	for _, n := range b.all() {
+	for _, n := range b.all {
 		n.Reset()
 	}
 	b.refresh()
@@ -360,7 +363,7 @@ func (b *Bridge) handle(m mambanet.Message, now time.Time) {
 			return
 		}
 	}
-	for _, n := range b.all() {
+	for _, n := range b.all {
 		replies, err := n.Handle(m, now)
 		if err != nil {
 			b.log.Warn("invalid message from the console", "from", m.From, "error", err)
@@ -377,7 +380,7 @@ func (b *Bridge) announced(a mambanet.AddressMessage, now time.Time) {
 		b.engine = now
 	}
 	ours := func(n *mambanet.Node) bool { return n.Identity == a.Identity }
-	if !slices.ContainsFunc(b.all(), ours) {
+	if !slices.ContainsFunc(b.all, ours) {
 		b.refresh()
 		return
 	}
@@ -413,7 +416,7 @@ func (b *Bridge) tick(now time.Time) error {
 	b.checkEngine(now)
 	b.checkAddresses(now)
 	if !b.quiet {
-		for _, n := range b.all() {
+		for _, n := range b.all {
 			b.out = append(b.out, n.Tick(now)...)
 		}
 	}
@@ -519,8 +522,8 @@ func (b *Bridge) refresh() {
 }
 
 func (b *Bridge) publish(updates []Update) {
-	for s := range b.subscribers {
-		s.add(b.state, updates)
+	for f := range b.subscribers {
+		(*f)(b.state, updates)
 	}
 }
 
@@ -561,9 +564,8 @@ func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 func decode(v mambanet.Value) (any, error) {
 	switch v.Type {
 	case mambanet.Octets:
-		line, _, _ := bytes.Cut(v.Data, []byte{0})
 		var s strings.Builder
-		for _, c := range line {
+		for _, c := range []byte(v.Text()) {
 			s.WriteRune(rune(c)) // Latin-1
 		}
 		return strings.TrimSpace(s.String()), nil

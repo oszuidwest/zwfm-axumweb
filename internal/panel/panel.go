@@ -33,6 +33,16 @@ func Hidden(kind string, object uint16) bool {
 	return false
 }
 
+// Each kind has a single read-only table shared by all supported firmware versions.
+var tables = map[string]Kind{"fader": fader(), "monitor": monitor(), "meter": meter()}
+
+// Button reports whether value 1 of an object means pressed. For a fader or encoder it
+// is just a position or a step.
+func Button(kind string, object uint16) bool {
+	i, objects := int(object)-mambanet.FirstObject, tables[kind].Objects
+	return i >= 0 && i < len(objects) && objects[i].Sensor.Type == mambanet.State
+}
+
 var (
 	button   = mambanet.Range{Type: mambanet.State, Size: 1, Max: 1}
 	light    = mambanet.Range{Type: mambanet.State, Size: 1, Max: 1}
@@ -46,16 +56,12 @@ func octets(size int) mambanet.Range {
 	return mambanet.Range{Type: mambanet.Octets, Size: size, Max: 127}
 }
 
-// Lookup returns the table for a kind and firmware major version, or false when
+// Lookup returns the read-only table for a kind and firmware major version, or false when
 // there is none. Versions 1 and 2 have the same objects.
 func Lookup(kind string, firmware byte) (Kind, bool) {
-	switch {
-	case kind == "fader" && (firmware == 1 || firmware == 2):
-		return fader(), true
-	case kind == "monitor" && (firmware == 1 || firmware == 2):
-		return monitor(), true
-	case kind == "meter" && firmware == 8:
-		return meter(), true
+	if (kind == "fader" || kind == "monitor") && (firmware == 1 || firmware == 2) ||
+		kind == "meter" && firmware == 8 {
+		return tables[kind], true
 	}
 	return Kind{}, false
 }

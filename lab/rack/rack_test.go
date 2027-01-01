@@ -4,7 +4,6 @@ package rack
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net"
 	"slices"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"github.com/oszuidwest/mambanet-go"
+	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 )
 
 // panelClient is a minimal software panel, written with the codec only.
@@ -23,7 +23,7 @@ type panelClient struct {
 	id       mambanet.Identity
 	firmware byte
 	name     string
-	objects  []object
+	objects  []mambanet.Object
 
 	mu       sync.Mutex
 	address  uint32
@@ -73,7 +73,6 @@ func (c *panelClient) handle(m mambanet.Message) {
 		return
 	}
 	answer := mambanet.ObjectMessage{Number: o.Number, Action: o.Action + 1}
-	i := int(o.Number) - 1024
 	switch {
 	case o.Action == setActuator:
 		answer.Action, answer.Value = actuatorAnswer, o.Value
@@ -85,40 +84,12 @@ func (c *panelClient) handle(m mambanet.Message) {
 		answer.Value = mambanet.UintValue(uint32(len(c.objects)), 2)
 	case o.Action == getSensor && o.Number == 15:
 		answer.Value = mambanet.Value{Type: mambanet.Octets, Data: make([]byte, 6)}
-	case o.Action == getSensor:
-		answer.Value = mambanet.StateValue(0, 1)
-		if c.objects[i].sensor == mambanet.Uint {
-			answer.Value = mambanet.UintValue(900, 2)
-		}
 	case o.Action == getInfo:
-		answer.Value = mambanet.Value{Type: mambanet.Info, Data: infoBytes(c.objects[i])}
+		answer.Value = mambanet.Value{Type: mambanet.Info, Data: make([]byte, 37)} // the shortest one
 	}
 	if o.Action != setActuator || m.ID != 0 {
 		c.sendLocked(m.From, m.ID, m.ID != 0, answer)
 	}
-}
-
-func infoBytes(o object) []byte {
-	b := append(make([]byte, 0, 64), o.name...)
-	b = append(b, make([]byte, 32-len(o.name))...)
-	put := func(kind mambanet.DataType, size byte, limits ...float64) {
-		b = append(b, byte(kind), size)
-		for _, v := range limits {
-			switch kind {
-			case mambanet.NoData:
-			case mambanet.Float:
-				b = append(b, mambanet.FloatValue(float32(v), int(size)).Data...)
-			case mambanet.Sint:
-				b = append(b, mambanet.SintValue(int32(v), int(size)).Data...)
-			default:
-				b = append(b, mambanet.UintValue(uint32(v), limitSize(kind, size)).Data...)
-			}
-		}
-	}
-	b = append(b, o.services())
-	put(o.sensor, o.sensorSize, o.sensorMin, o.sensorMax)
-	put(o.actuator, o.actuatorSize, o.actMin, o.actMax, o.actDef)
-	return b
 }
 
 func (c *panelClient) write(m mambanet.Message) {
@@ -199,7 +170,7 @@ func (c *panelClient) last(number uint16) []byte {
 
 func startRack(t *testing.T, o Options) *Rack {
 	t.Helper()
-	r, err := Start(t.Context(), o)
+	r, err := Start(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,10 +183,8 @@ func newPanel(t *testing.T, product, unique uint16) *panelClient {
 	if product == 1003 {
 		c.firmware = 8
 	}
-	for kind, number := range products {
-		if number == product {
-			c.name = fmt.Sprintf("Studio %s %d", kind, unique)
-		}
+	if kind := map[uint16]string{1000: "fader", 1002: "monitor", 1003: "meter"}[product]; kind != "" {
+		c.name = fmt.Sprintf("Studio %s %d", kind, unique)
 	}
 	c.objects = objectsOf(product, c.firmware)
 	return c
@@ -232,7 +201,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 }
 
 func ready(r *Rack, address uint32) bool {
-	return slices.ContainsFunc(r.Nodes(), func(n Node) bool { return n.Address == address && n.Ready })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.node(address)
+	return n != nil && n.ready
 }
 
 // online connects a panel and waits until the console has loaded it.
@@ -445,13 +417,6 @@ func TestMonitorPanel(t *testing.T) {
 	noErrors(t, r)
 }
 
-func TestKnobsTakenOverWithoutHardware(t *testing.T) {
-	r := startRack(t, Options{NoHardware: true})
-	c := newPanel(t, 1002, 201)
-	online(t, r, c)
-	eventually(t, "position 900 from the panel", func() bool { m := r.Monitor(); return m.Knob(1) > 880 && m.Knob(4) > 880 })
-}
-
 func TestRejected(t *testing.T) {
 	fader := func(v uint32) mambanet.Value { return mambanet.UintValue(v, 2) }
 	tests := []struct {
@@ -503,7 +468,7 @@ func TestDatagrams(t *testing.T) {
 func TestPanelChoices(t *testing.T) {
 	panels := Panels(1, true, true)
 	panels[0].Firmware = 1
-	panels = append(panels, Panel{Kind: "fader", Unique: 150}) // never set up on the console
+	panels = append(panels, discover.Panel{Kind: "fader", Unique: 150}) // never set up on the console
 	r := startRack(t, Options{Panels: panels, NodeTimeout: time.Minute})
 
 	first := newPanel(t, 1000, 101)
@@ -567,20 +532,15 @@ func TestNameInDatabase(t *testing.T) {
 	}
 }
 
-func TestWrongPanels(t *testing.T) {
+func TestWrongPanel(t *testing.T) {
 	r := startRack(t, Options{})
 	short := newPanel(t, 1000, 101)
 	short.objects = short.objects[:119]
 	short.connect(r.Addr())
 	short.request()
 	eventually(t, "error about the count", func() bool { return len(r.Errors()) > 0 })
-	wrong := newPanel(t, 1000, 102)
-	wrong.objects[3].name = "Something"
-	online(t, r, wrong)
-	eventually(t, "error about the name", func() bool { return len(r.Errors()) > 1 })
-	got := r.Errors()
-	if !strings.Contains(got[0], "has 119 objects, the console expects 120") || !strings.Contains(got[1], "object 1027: name is Something") {
-		t.Errorf("errors %q", got)
+	if got := r.Errors()[0]; !strings.Contains(got, "has 119 objects, the console expects 120") {
+		t.Errorf("error %q", got)
 	}
 }
 
@@ -589,17 +549,7 @@ func TestTimeoutDropAndRestart(t *testing.T) {
 	r := startRack(t, Options{NodeTimeout: 700 * time.Millisecond, RequestHold: 50 * time.Millisecond})
 	c := newPanel(t, 1000, 101)
 	online(t, r, c)
-	// An answer that is still on its way would make the client known again.
-	eventually(t, "end of the start-up", func() bool {
-		list, _ := c.objectMessages(learner, getInfo)
-		return len(list) >= 120
-	})
-	time.Sleep(100 * time.Millisecond)
-	r.DropConnections()
-	if r.Clients() != 0 || len(r.Nodes()) != 1 {
-		t.Fatalf("%d clients and %d nodes after a drop, want 0 and 1", r.Clients(), len(r.Nodes()))
-	}
-	eventually(t, "timeout", func() bool { return len(r.Nodes()) == 0 })
+	eventually(t, "timeout", func() bool { return r.Clients() == 0 && !ready(r, 0x20) })
 
 	addr := r.Addr()
 	if err := r.Restart(50 * time.Millisecond); err != nil {
@@ -614,24 +564,10 @@ func TestTimeoutDropAndRestart(t *testing.T) {
 	}
 }
 
-func TestDemoAndContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	r, err := Start(ctx, Options{Demo: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDemo(t *testing.T) {
+	r := startRack(t, Options{Demo: true})
 	fader, level := r.Module(11).Fader(), r.Module(1).Meter
 	eventually(t, "movement", func() bool { return r.Module(11).Fader() != fader && r.Module(1).Meter != level })
-	cancel()
-	eventually(t, "end", func() bool {
-		l, err := net.ListenPacket("udp", r.Addr())
-		if err == nil {
-			l.Close()
-		}
-		return err == nil
-	})
-	r.Close() // may be called after the context ended
 }
 
 func TestEchoIsNeverHigher(t *testing.T) {
@@ -668,41 +604,16 @@ func TestTopOfFader(t *testing.T) {
 			}
 			c := newPanel(t, 1000, 101)
 			online(t, r, c)
-			r.ChangeMonitor(func(m *Monitor) { m.Mode = modeLevel })
+			r.mu.Lock()
+			r.monitor.Mode, r.modeSince = modeLevel, time.Now()
+			r.mu.Unlock()
 			// Not the position itself: the start position is also 0.
 			c.sensor(1104, mambanet.UintValue(500, 2))
 			c.sensor(1104, mambanet.UintValue(tt.position, 2))
 			eventually(t, "level "+tt.want, func() bool { return string(c.last(1028)) == tt.want })
 		})
 	}
-	if _, err := Start(t.Context(), Options{Top: 5}); err == nil {
+	if _, err := Start(Options{Top: 5}); err == nil {
 		t.Error("a top of 5 dB was accepted")
-	}
-}
-
-// The bytes were worked out by hand from codec.c:575-610 and Axum4FBPFrm_2.cpp:151-156.
-func TestObjectInformation(t *testing.T) {
-	name := append([]byte("Fader 1"), make([]byte, 25)...)
-	data := slices.Concat(name, []byte{3, 1, 2, 0, 0, 0x03, 0xFF, 1, 2, 0, 0, 0x03, 0xFF, 0, 0})
-	if len(data) != 47 {
-		t.Fatal(len(data))
-	}
-	if wrong := checkInfo(faderObjects()[1104-1024], data); wrong != nil {
-		t.Error(wrong)
-	}
-	data[36+2] = 1
-	if wrong := checkInfo(faderObjects()[1104-1024], data); len(wrong) != 1 {
-		t.Errorf("changed byte gives %q", wrong)
-	}
-	for product, want := range map[uint16]int{1000: 120, 1002: 65} {
-		if n := len(objectsOf(product, 2)); n != want {
-			t.Errorf("product %d has %d objects, want %d", product, n, want)
-		}
-	}
-	if n := len(objectsOf(1003, 8)); n != 136 {
-		t.Errorf("meters have %d objects, want 136", n)
-	}
-	if got := meterObjects()[1096-1024].name; got != "Small meter 1 left dB" {
-		t.Errorf("object 1096 is %q", got)
 	}
 }

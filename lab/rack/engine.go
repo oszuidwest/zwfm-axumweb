@@ -80,9 +80,9 @@ type node struct {
 	rec      *record
 	firmware int // -1 until known, and so is count
 	count    int
-	objects  []object // the console's table
+	objects  []mambanet.Object // the console's table
 	rejected bool
-	ready    bool
+	ready    bool                 // the engine accepted its objects and has sent it the current state
 	learned  int                  // the learner has asked for this many objects
 	sent     map[uint16]string    // last value per object
 	changed  map[uint16]time.Time // last operation per object
@@ -261,10 +261,11 @@ func (r *Rack) request(a mambanet.AddressMessage, rec *record, now time.Time) {
 			rec = &record{}
 			r.database[a.Identity] = rec
 		}
-		rec.address = 1
-		for r.station(rec.address) != nil || r.taken(rec) {
-			rec.address++
+		address := uint32(1)
+		for r.station(address) != nil || r.owner(address) != nil {
+			address++
 		}
+		rec.address = address
 		r.event(false, "%v gets the new address %08X", a.Identity, rec.address)
 	case now.Sub(rec.seen) <= r.opt.RequestHold: // a request does not count as seen
 		r.event(false, "address request of %v ignored: last seen %d ms ago", a.Identity, now.Sub(rec.seen).Milliseconds())
@@ -274,15 +275,6 @@ func (r *Rack) request(a mambanet.AddressMessage, rec *record, now time.Time) {
 	}
 	rec.seen = now
 	r.reply(a, rec.address)
-}
-
-func (r *Rack) taken(rec *record) bool {
-	for _, other := range r.database {
-		if other != rec && other.address == rec.address {
-			return true
-		}
-	}
-	return false
 }
 
 // reply waits for the next tick. On the console the address server is another program: the
@@ -342,14 +334,6 @@ func (r *Rack) load(n *node) {
 		}
 	}
 	r.push()
-	if r.opt.NoHardware {
-		for i, o := range n.objects {
-			number := uint16(1024 + i)
-			if n.rec.functions[number].kind != none && o.sensor != mambanet.NoData {
-				r.send(engine, n.address, mambanet.ObjectMessage{Number: number, Action: getSensor}, true)
-			}
-		}
-	}
 }
 
 // learn asks for the next object. A real console only does this for a panel it has never seen.
@@ -434,8 +418,8 @@ func (r *Rack) toStation(s *station, m mambanet.Message, o mambanet.ObjectMessag
 			return
 		}
 		if i := int(o.Number) - 1024; i >= 0 && i < len(n.objects) {
-			if want := n.objects[i]; o.Type != want.actuator || len(o.Data) != int(want.actuatorSize) {
-				r.event(true, "%08X confirmed object %d with type %d and %d bytes, want type %d and %d bytes", m.From, o.Number, o.Type, len(o.Data), want.actuator, want.actuatorSize)
+			if want := n.objects[i].Actuator; o.Type != want.Type || len(o.Data) != want.Size {
+				r.event(true, "%08X confirmed object %d with type %d and %d bytes, want type %d and %d bytes", m.From, o.Number, o.Type, len(o.Data), want.Type, want.Size)
 			}
 		}
 	case getInfo, getSensor, getActuator, setActuator:
@@ -450,9 +434,6 @@ func (r *Rack) infoAnswer(n *node, o mambanet.ObjectMessage) {
 	if i < 0 || i >= len(n.objects) || o.Type != mambanet.Info {
 		r.event(true, "%08X sent object information of type %d for object %d", n.address, o.Type, o.Number)
 		return
-	}
-	for _, wrong := range checkInfo(n.objects[i], o.Data) {
-		r.event(true, "%08X object %d: %s", n.address, o.Number, wrong)
 	}
 	r.learn(n)
 }
@@ -470,11 +451,6 @@ func (r *Rack) sensorAnswer(s *station, n *node, o mambanet.ObjectMessage) {
 	case o.Number == 13:
 		v, _ := o.Value.Number()
 		n.count = int(v)
-	case o.Number >= 1024:
-		// Without hardware the engine takes over the position of the volume knobs.
-		if f := n.rec.functions[o.Number]; r.checkSensor(n, o) && f.kind == volume {
-			r.operate(n, o)
-		}
 	}
 }
 
@@ -503,20 +479,20 @@ func (r *Rack) sensorChanged(m mambanet.Message, o mambanet.ObjectMessage) {
 // checkSensor reports a value the console would not accept from this object.
 func (r *Rack) checkSensor(n *node, o mambanet.ObjectMessage) bool {
 	i := int(o.Number) - 1024
-	if i < 0 || i >= len(n.objects) || n.objects[i].sensor == mambanet.NoData {
+	if i < 0 || i >= len(n.objects) || n.objects[i].Sensor.Type == mambanet.NoData {
 		r.event(true, "%08X: object %d cannot be operated", n.address, o.Number)
 		return false
 	}
-	want := n.objects[i]
-	if o.Type != want.sensor || len(o.Data) != int(want.sensorSize) {
-		r.event(true, "%08X object %d: type %d with %d bytes, want type %d with %d bytes", n.address, o.Number, o.Type, len(o.Data), want.sensor, want.sensorSize)
+	want := n.objects[i].Sensor
+	if o.Type != want.Type || len(o.Data) != want.Size {
+		r.event(true, "%08X object %d: type %d with %d bytes, want type %d with %d bytes", n.address, o.Number, o.Type, len(o.Data), want.Type, want.Size)
 		return false
 	}
-	if want.sensor == mambanet.Octets {
+	if want.Type == mambanet.Octets {
 		return true
 	}
-	if v := limit(o.Type, o.Data); v < want.sensorMin || v > want.sensorMax {
-		r.event(true, "%08X object %d: %v is outside %v to %v", n.address, o.Number, v, want.sensorMin, want.sensorMax)
+	if v, _ := o.Value.Number(); v < want.Min || v > want.Max {
+		r.event(true, "%08X object %d: %v is outside %v to %v", n.address, o.Number, v, want.Min, want.Max)
 		return false
 	}
 	return true

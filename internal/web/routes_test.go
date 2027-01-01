@@ -31,14 +31,7 @@ var (
 	sam  = entra.Person{ID: "id-sam", Name: "Sam <b>", Account: "sam@example.org"}
 )
 
-// station is a page with the login of the lab.
-type station struct {
-	*env
-	page  string
-	login *entra.Entra
-}
-
-func open(t *testing.T) *station {
+func open(t *testing.T) *env {
 	t.Helper()
 	login := entra.Start()
 	t.Cleanup(login.Close)
@@ -48,12 +41,9 @@ func open(t *testing.T) *station {
 	}
 	log := slog.New(slog.DiscardHandler)
 	gate := access.New(access.Config{Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: login.URL}, store, log)
-	surface := &fakeSurface{state: bridge.State{Rack: true}, subs: map[int]func(bridge.State, []bridge.Update){}}
-	s := New(surface, gate, nil, log)
-	h := httptest.NewServer(s)
-	t.Cleanup(h.Close)
-	t.Cleanup(s.Close)
-	return &station{&env{Server: s, surface: surface, url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}, h.URL, login}
+	e := serveTest(t, gate, nil, nil)
+	e.login = login
+	return e
 }
 
 // person is a browser of somebody.
@@ -63,7 +53,7 @@ type person struct {
 	page string
 }
 
-func (s *station) enter(t *testing.T, p entra.Person) *person {
+func (s *env) enter(t *testing.T, p entra.Person) *person {
 	t.Helper()
 	jar, err := cookiejar.New(nil)
 	if err != nil {
@@ -113,6 +103,7 @@ func TestWhoSeesWhat(t *testing.T) {
 		{"/manage", login, console, manage},
 		{"/manage?problem=invalid", login, console, manage},
 		{"/js/app.js", "401", "200", "200"},
+		{"/js/objects.js", "401", "200", "200"},
 		{"/ws", "426", "426", "426"}, // an ordinary request cannot become a WebSocket
 		{"/icon.png", "200", "200", "200"},
 		{"/css/app.css", "200", "200", "200"},
