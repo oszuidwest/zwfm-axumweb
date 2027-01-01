@@ -56,14 +56,13 @@ func loadConfig(env func(string) string) (config, error) {
 		listen: cmp.Or(env("AXUMWEB_LISTEN"), defaultListen), state: env("AXUMWEB_STATE_KEY"), localPort: localPort, refreshEvery: refreshEvery,
 	}
 	var missing []string
-	need := func(name string) string {
+	id := func(name string) string {
 		value := env(name)
 		if value == "" {
 			missing = append(missing, name)
 		}
-		return value
+		return strings.ToLower(value) // as Microsoft writes them
 	}
-	id := func(name string) string { return strings.ToLower(need(name)) } // as Microsoft writes them
 	cfg.login = access.Config{Tenant: id("AXUMWEB_TENANT_ID"), ClientID: id("AXUMWEB_CLIENT_ID")}
 	cfg.admin = id("AXUMWEB_ADMIN")
 	if len(missing) > 0 {
