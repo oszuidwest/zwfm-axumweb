@@ -45,9 +45,14 @@ type (
 		Color   string      `json:"color"`
 		Demo    bool        `json:"demo"` // without a login, so nobody can log out
 	}
-	panelsMessage struct {
-		T string         `json:"t"`
-		V []bridge.Panel `json:"v"`
+	plainMessage struct { // "people", "panels" or "notice"
+		T string `json:"t"`
+		V any    `json:"v"`
+	}
+	visitor struct {
+		Name      string `json:"name"`
+		Operating bool   `json:"operating"`
+		You       bool   `json:"you"` // whose browser this is
 	}
 	statusMessage struct {
 		T         string `json:"t"`
@@ -56,15 +61,11 @@ type (
 		Busy      bool   `json:"busy"`
 		Problem   string `json:"problem"`
 	}
-	valueMessage struct { // "label" or "set"
+	valueMessage struct { // "label", "set" or "touch"
 		T string `json:"t"`
 		N int    `json:"n"`
 		O uint16 `json:"o"`
 		V any    `json:"v"`
-	}
-	noticeMessage struct {
-		T string `json:"t"`
-		V string `json:"v"`
 	}
 	aliveMessage struct {
 		T string `json:"t"`
@@ -75,7 +76,8 @@ type (
 type source struct {
 	surface bridge.Surface
 	kinds   map[int]string // panel number to kind
-	hello   []any          // panels and labels, the first messages for every browser
+	labels  Labels
+	hello   []any // panels and labels, the first messages for every browser
 }
 
 func newSource(surface bridge.Surface, labels Labels) *source {
@@ -83,7 +85,7 @@ func newSource(surface bridge.Surface, labels Labels) *source {
 	if panels == nil {
 		panels = []bridge.Panel{} // the page expects a list, not null
 	}
-	src := &source{surface: surface, kinds: map[int]string{}, hello: []any{panelsMessage{"panels", panels}}}
+	src := &source{surface: surface, kinds: map[int]string{}, labels: labels, hello: []any{plainMessage{"panels", panels}}}
 	for _, p := range panels {
 		src.kinds[p.N] = p.Kind
 		for object, text := range labels[p.N] {
@@ -106,6 +108,8 @@ type request struct {
 
 // Server connects browsers to the console.
 type Server struct {
+	StateKey string // for GET /state; empty: there is no such address. Set it before serving.
+
 	gate    *access.Gate
 	log     *slog.Logger
 	handler http.Handler
@@ -193,6 +197,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 	c := &client{
 		conn:    conn,
 		token:   token,
+		user:    user,
 		addr:    r.RemoteAddr,
 		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}, 1),
@@ -200,6 +205,7 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		me:      s.who(user),
 		meDue:   true,
 		sets:    map[key]any{},
+		touches: map[key]string{},
 	}
 	if !s.join(c) {
 		return

@@ -4,12 +4,14 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -283,6 +285,36 @@ func TestRightsOfAnOpenPage(t *testing.T) {
 		cancel()
 		s.eventually(t, time.Second, want)
 	}
+}
+
+// Everybody sees who has the page open and who operates. More browsers of one person
+// count once.
+func TestPeople(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	s.pingEvery = 50 * time.Millisecond
+	manager, viewer := s.enter(t, boss), s.enter(t, sam)
+	first, second := s.connect(t, manager.Client), s.connect(t, viewer.Client)
+	third := s.connect(t, viewer.Client)
+	who := func(name string, operating, you bool) any {
+		return map[string]any{"name": name, "operating": operating, "you": you}
+	}
+	sees := func(b *browser, want ...any) {
+		t.Helper()
+		b.until(fmt.Sprintf("people %v", want), func(m message) bool { return m.T == "people" && reflect.DeepEqual(m.V, want) })
+	}
+	sees(first, who("Boss", false, true), who("Sam <b>", false, false))
+	sees(third, who("Boss", false, false), who("Sam <b>", false, true))
+	first.mustOperate()
+	sees(second, who("Boss", true, false), who("Sam <b>", false, true))
+	second.conn.CloseNow() // still there in the other browser
+	first.conn.CloseNow()
+	sees(third, who("Sam <b>", false, true))
+
+	renamed := sam
+	renamed.Name = "Sam"
+	s.enter(t, renamed)
+	sees(third, who("Sam", false, true))
 }
 
 // The status is for everybody, so it must not say more than this.

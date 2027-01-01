@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -258,8 +259,8 @@ func TestFirstMessages(t *testing.T) {
 	if want := (message{T: "me", Name: "Demo", Role: "manage", Station: "Radio Example", Demo: true}); b.seen[0] != want {
 		t.Errorf("first message %+v, want %+v", b.seen[0], want)
 	}
-	if !reflect.DeepEqual(b.seen[1].V, wantPanels) {
-		t.Errorf("panels %v, want %v", b.seen[1].V, wantPanels)
+	if !reflect.DeepEqual(b.seen[2].V, wantPanels) {
+		t.Errorf("panels %v, want %v", b.seen[2].V, wantPanels)
 	}
 	var order []string
 	labelled, sets := map[key]any{}, map[key]any{}
@@ -272,7 +273,7 @@ func TestFirstMessages(t *testing.T) {
 			sets[key{m.N, m.O}] = m.V
 		}
 	}
-	if got, want := slices.Compact(order), []string{"me", "panels", "label", "status", "set"}; !slices.Equal(got, want) {
+	if got, want := slices.Compact(order), []string{"me", "people", "panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
 	if want := map[key]any{{1, 1056}: "PFL", {2, 1024}: "CRM"}; !maps.Equal(labelled, want) {
@@ -314,8 +315,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	t.Cleanup(s.Close)
 	b := (&env{url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}).dial(t)
 	b.until("searching", func(m message) bool { return m.T == "status" && !m.Rack && m.Problem == "searching" })
-	if list, ok := b.seen[1].V.([]any); b.seen[1].T != "panels" || !ok || len(list) != 0 {
-		t.Errorf("second message %+v, want an empty list of panels", b.seen[1])
+	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
+		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
 	}
 	w.Report("not-found")
 	b.until("not-found", func(m message) bool { return m.T == "status" && m.Problem == "not-found" })
@@ -426,6 +427,29 @@ func TestTakeover(t *testing.T) {
 	second.sensor(1, 1041, 0)
 	// The release of the first browser comes before anything of the second.
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
+}
+
+// The others see what the operator uses, and again with every repeat of what is held. The
+// operator gets nothing about itself.
+func TestTouches(t *testing.T) {
+	t.Parallel()
+	e := start(t, nil)
+	first, second := e.dial(t), e.dial(t)
+	first.mustOperate()
+	first.sensor(1, 1104, 500) // shows by the touch of the fader
+	for _, op := range []operation{{1, 1040, 1}, {1, 1040, 1}, {1, 1040, 0}, {1, 1032, 1}} {
+		first.sensor(op.panel, op.object, op.value)
+		second.until(fmt.Sprintf("touch of %v", op), func(m message) bool {
+			return m.T == "touch" && m.N == op.panel && m.O == op.object && m.V == "Demo"
+		})
+	}
+	first.mustOperate() // read through the answer after the last operation
+	if slices.ContainsFunc(first.seen, func(m message) bool { return m.T == "touch" }) {
+		t.Error("the operator saw its own touch")
+	}
+	if slices.ContainsFunc(second.seen, func(m message) bool { return m.T == "touch" && m.O == 1104 }) {
+		t.Error("a fader movement sent a touch")
+	}
 }
 
 func TestRelease(t *testing.T) {

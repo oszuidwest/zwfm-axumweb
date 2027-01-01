@@ -31,6 +31,14 @@ The management page tells when there is a new version. To update, run `docker co
 
 For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs, so let your monitoring look for `"console":true`: then the panels can be operated.
 
+Other programs, such as the control of a camera, can read the faders with their buttons, and the red lights. They cannot operate anything. Put a key of at least 32 characters in `AXUMWEB_STATE_KEY` in `.env`, run `docker compose up -d` again and let the other program send that key along:
+
+```sh
+curl -H "Authorization: Bearer <key>" https://axum.example.org/state
+```
+
+The answer is described in [docs/protocol.md](docs/protocol.md#state-for-other-programs). Without a key in `.env` this address does not exist.
+
 Operating is live: a fader you move in the browser moves on the air. Do the first test at a quiet moment.
 
 **The panels only show live values if functions are assigned to the software panels on your console.** You do that in the web interface of the console, under *Surface configuration*. A panel without functions stays empty, and the page says so. If the original Windows program has been used with your console, it has already copied the layout of the hardware panels.
@@ -60,6 +68,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 ## Operating
 
 - Every browser starts view-only. One browser operates at a time; another one can take over.
+- Everybody who is logged in sees the names of the others who have the page open, who operates, and what that person holds.
 - Operating stops after 2 minutes without an operation, and when the browser or the console drops out. It normally takes less than 10 seconds to notice that. Holding a button counts as operating. If the browser stops responding during that, operating stops within 2 seconds.
 - A button that was held is released when operating stops. If the console dropped out, that happens after reconnecting, and only if the button is still on there.
 - `docker compose stop` releases held buttons, if the console can be reached and is not just back from a failure. `docker kill` does not.
@@ -81,7 +90,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Development
 
-`go run . -demo` starts the simulated console. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
+`go run . -demo` starts the simulated console, with `/state` if `AXUMWEB_STATE_KEY` is set. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the first four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
 
 `go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
 

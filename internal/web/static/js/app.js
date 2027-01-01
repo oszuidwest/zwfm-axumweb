@@ -14,6 +14,7 @@
     waiting: false,                            // request under way
     lostAt: null, lastSensor: 0,
     role: "manage",                            // of the user; the simulator has no login
+    operator: undefined,                       // who operates, from the list of people
   };
   let chosen = false;                          // the user picked which panels to see
   let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
@@ -49,6 +50,8 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
+        else if (msg.t === "touch") controls.touch(msg.n, msg.o, msg.v);
+        else if (msg.t === "people") onPeople(msg.v);
         else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
         else if (msg.t === "label") store.setLabel(msg.n, msg.o, msg.v);
@@ -60,6 +63,7 @@
       if (state.open || !state.lostAt) state.lostAt = new Date();
       endOperating(operating() ? t("endedOffline") : "");
       Object.assign(state, { open: false, rack: false, busy: false, problem: "" });
+      onPeople([]);
       store.expire();
       closeDialog();
       render();
@@ -82,14 +86,31 @@
   /* Why operating was refused or has ended. */
   const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
-    const text = t("notice." + code);
-    if (state.waiting) {
-      if (code === "busy") state.busy = true;          // the dialog now offers to take over
-      answer(text);
-    }
+    const text = code === "busy" ? "" : named("notice." + code);   // the dialog already says who operates
+    if (state.waiting) answer(text);
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
+
+  /* Who has this page open, and which of them operates. */
+  function onPeople(list) {
+    state.operator = list.find(p => p.operating);
+    if (list.length) $("people").hidden = false;
+    /* Alone: nothing to see, but the button keeps its place. Otherwise the panels would move under the hand of
+       whoever operates when somebody else comes or goes. */
+    if (list.length < 2) $("people").open = false;
+    $("people-count").textContent = t("people", { count: list.length });
+    $("people-list").replaceChildren(...list.map(p => {
+      const line = el("li", p.operating ? "operated" : "");
+      el("i", "", line).ariaHidden = "true";
+      el("span", "", line, p.name).translate = false;
+      el("small", "", line, [p.you && t("you"), p.operating && t("operates")].filter(Boolean).join(", ") || t("watches"));
+      return line;
+    }));
+    updateDialog();
+  }
+  /* A text about who operates. "Another browser" can also be your own. */
+  const named = key => t(key, { name: state.operator && !state.operator.you ? state.operator.name : t("otherBrowser") });
 
   /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
   function onMe(me) {
@@ -108,6 +129,7 @@
   function onPanels(list) {
     closeDialog();
     controls.releaseAll();
+    controls.marks.clear();
     if (!store.fresh) store.expire();
     store.clearPanels();
     panels = list.filter(p => Axum.builders[p.kind]);
@@ -213,16 +235,14 @@
     }
     notice("");
     answer("");
-    updateDialog();
     dialog.showModal();                        // with the focus on Cancel
   };
   $("ask-form").onsubmit = event => {
     event.preventDefault();
     if (state.waiting) return;
+    $("ask-error").textContent = "";
     state.asked = state.waiting = true;
-    answer("");
-    const sent = link.send({ t: "operate", v: true, takeover: state.busy });
-    if (!sent) answer(t("askOffline"));
+    if (!link.send({ t: "operate", v: true, takeover: state.busy })) return answer(t("askOffline"));
     clearTimeout(answer.timer);
     answer.timer = setTimeout(() => { if (state.waiting) { link.send({ t: "operate", v: false }); answer(t("askSilent")); } }, 5000);
     updateDialog();
@@ -236,13 +256,13 @@
   function closeDialog() { if (dialog.open) dialog.close(); }
   function answer(text) {
     $("ask-error").textContent = text;
-    if (!text) return;
     state.asked = state.waiting = false;
     updateDialog();
   }
   function updateDialog() {
     if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
     $("ask-busy").hidden = !state.busy;
+    write($("ask-busy"), named("askBusy"));
     $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
     $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");
     $("ask-ok").disabled = !live();
@@ -273,7 +293,7 @@
     write($("status-sub"), conn === "connecting" ? t("operatingBlocked")
       : conn === "lost" ? state.problem || t("valuesStale")
       : on ? (left * 1000 <= WARN_MS ? t("stopsIn", { seconds: Math.max(0, left) }) : t("youOperate"))
-      : state.problem || (state.busy ? t("otherOperates") : t("viewOnly")));
+      : state.problem || (state.busy ? named("otherOperates") : t("viewOnly")));
     $("empty").hidden = !state.open || panels.length > 0;
     write($("empty"), state.problem || t("problem.searching"));
     $("mode").hidden = state.role === "watch";

@@ -7,8 +7,8 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
   flex: none; position: relative; width: calc(1px * var(--width) * var(--scale)); height: calc(1024px * var(--scale));
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.fbp { --width: 392; }                         /* the empty edges of the console panel are cut off */
-.crm { --width: 246; }
+.fbp { --width: 392; --cut: 50px; }            /* the empty edges of the console panel are cut off */
+.crm { --width: 246; --cut: 0px; }
 .plate {
   position: absolute; left: 0; top: 0; width: calc(1px * var(--width)); height: 1024px; overflow: hidden;
   transform: scale(var(--scale)); transform-origin: 0 0;
@@ -16,14 +16,14 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
   font: bold 11px/12px Arial, Helvetica, sans-serif;
 }
 .body { position: absolute; inset: 0; }
-.fbp .body { left: -50px; }
+.fbp .body { left: calc(-1 * var(--cut)); }
 .body > :is(.art, p), .body :is(button, li, i, .lcd, .fader, .dial, .level, .mark) { position: absolute; }
 .panel-head { position: absolute; z-index: 1; inset: 26px 11px auto; height: 28px; display: flex; align-items: center; justify-content: space-between; }
 .crm .panel-head { inset-inline: 20px; }
 .panel h2 { margin: 0; font-size: 15px; line-height: 20px; font-weight: bold; }
 .stale-tag { display: none; padding: 0 8px; font-size: 15px; line-height: 26px; border-radius: 4px; background: #a3261e; color: #fff; }
 .plate p { inset: 0; margin: auto; width: 240px; height: 60px; text-align: center; text-wrap: balance; font-size: 17px; line-height: 24px; font-weight: normal; }
-.fbp p { left: 50px; }
+.fbp p { left: var(--cut); }
 .crm p { width: 180px; height: 96px; }
 
 /* Old values: grey and pale, with a tag on every panel */
@@ -90,6 +90,15 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .fader.held .carriage { transition: none; }
 .fader.held .fader-cap, .dial.held .hand::before { outline: 2px solid var(--focus); outline-offset: 1px; }
+/* Somebody else uses this now. */
+[data-by] { outline: 3px solid var(--yellow); outline-offset: 2px; }
+[data-by]::before {
+  content: attr(data-by); position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 50%;
+  --at: calc(var(--x) - var(--cut));           /* a name of the full width stays within the plate */
+  transform: translateX(calc(clamp(58px, var(--at), 1px * var(--width) - 58px) - var(--at) - 50%));
+  box-sizing: border-box; max-width: 116px; padding: 0 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  background: var(--yellow); color: #221a02; font-size: 14px; line-height: 22px; font-weight: 500; pointer-events: none;
+}
 .fader.unknown .fader-cap, .dial.unknown .hand { display: none; }
 
 .dial { touch-action: none; cursor: ns-resize; }
