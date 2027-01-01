@@ -123,14 +123,14 @@
   Axum.builders.meter = meterPanel;
   Axum.meters = {
     reset() { cancelAnimationFrame(frameId); frameId = 0; bars = []; phases = []; ticks = []; },
-    /* visible: a meter panel is on screen and the values are current */
-    run(visible) {
-      if (visible && bars.length && !frameId) {
+    /* current: the values are current */
+    run(current) {
+      if (current && bars.length && !frameId) {
         for (const b of bars) b.value = b.hold = b.target;
         last = performance.now();
         draw(last);
       }
-      if (!visible) { cancelAnimationFrame(frameId); frameId = 0; }
+      if (!current) { cancelAnimationFrame(frameId); frameId = 0; }
     },
     second() { ticks.forEach(tick => tick()); },
   };

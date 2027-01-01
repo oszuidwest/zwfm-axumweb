@@ -5,7 +5,6 @@ const Axum = {};
 Axum.TEXTS = {
   en: {
     pageTitle: "Axum console",
-    showPanels: "Show panels",
     connecting: "Connecting…",
     connected: "Connected",
     noConnection: "No connection since {time}",
@@ -116,7 +115,6 @@ Axum.TEXTS = {
   },
   nl: {
     pageTitle: "Axum mengtafel",
-    showPanels: "Panelen tonen",
     connecting: "Verbinden…",
     connected: "Verbonden",
     noConnection: "Geen verbinding sinds {time}",
@@ -239,4 +237,3 @@ Axum.t = (key, values = {}) => {
 document.documentElement.lang = Axum.language;
 document.title = Axum.t("pageTitle");
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = Axum.t(e.dataset.t);
-for (const e of document.querySelectorAll("[data-t-label]")) e.setAttribute("aria-label", Axum.t(e.dataset.tLabel));

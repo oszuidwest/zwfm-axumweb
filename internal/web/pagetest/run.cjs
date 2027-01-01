@@ -29,6 +29,8 @@ function withoutRepeats(sensors) {
   });
 }
 
+const toucher = cdp => (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+
 let browser, program;
 const errors = [];
 
@@ -131,7 +133,6 @@ const parts = {
       "page hidden": () => { Object.defineProperty(document, "hidden", { value: true, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); delete document.hidden; },
       "page closed (pagehide)": () => window.dispatchEvent(new Event("pagehide")),
       "pointercancel": () => document.querySelector(".sw.down").dispatchEvent(new PointerEvent("pointercancel", { pointerId: 1 })),
-      "panel hidden": () => document.querySelector('#toggles button[data-n="5"]').click(),
     };
     for (const [name, act] of Object.entries(cases)) {
       await p.clear(); await p.press(COUGH);
@@ -216,8 +217,9 @@ const parts = {
     check("rack:false: out of date and blocked", await p.mode() === "view/lost" && await p.locator(".sw.down").count() === 0 && /Console lost/.test(await p.innerText("#status-main")));
     await p.mouse.up(); mock.send(status(), set(1104, 815)); await p.waitForTimeout(100);
     check("console back: view-only, values are current", await p.mode() === "view/ok" && await p.fader(0) === start);
-    await p.operate(); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
-    check("taken over by another browser: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
+    await p.operate(); await p.press(TALK); mock.send(status({ busy: true }), notice("taken-over")); await p.waitForTimeout(80);
+    await p.mouse.up(); await p.waitForTimeout(40);
+    check("taken over by another browser while pressing: message", await p.mode() === "view/ok" && /has taken over/.test(await p.innerText("#notice")), await p.innerText("#notice"));
     await p.click("#mode");
     check("a held key does not take over", await p.evaluate(() => document.activeElement.id) === "ask-cancel");
     check("dialog offers to take over", await p.innerText("#ask-ok") === "Take over" && await p.isVisible("#ask-busy"));
@@ -246,10 +248,9 @@ const parts = {
   async "Touch screen (1024 x 768)"(check) {
     const p = await open("?demo", { viewport: { width: 1024, height: 768 }, hasTouch: true });
     await p.operate(); await p.clear();
-    const cdp = await p.context().newCDPSession(p);
-    const touch = (type, points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    const touch = toucher(await p.context().newCDPSession(p));
     const a = await p.at(COUGH), f = await p.at(".fader >> nth=4");
-    await touch("touchStart", [a]); await touch("touchStart", [a, f]);
+    await touch("touchStart", [a]); await p.waitForTimeout(400); await touch("touchStart", [a, f]);
     await touch("touchMove", [a, [f[0], f[1] - 20]]); await touch("touchMove", [a, [f[0], f[1] - 40]]); await p.waitForTimeout(100);
     const both = await p.sent();
     check("button held while another finger drags a fader", same(both[0], [1, 1060, 1]) && both.some(m => m[0] === 2 && m[1] === 1104) && !both.some(m => m[1] === 1060 && m[2] === 0), both);
@@ -263,18 +264,95 @@ const parts = {
     await p.waitForTimeout(100);
     const now = [await p.fader(0), await p.fader(4)];
     check("two faders at the same time, each follows its own finger", now[0] < before[0] && now[1] > before[1], [before, now]);
-    check("dragging does not scroll, zoom or select text", same(await p.evaluate(() => [scrollX, scrollY, visualViewport.scale, String(getSelection())]), [0, 0, 1, ""]));
+    check("dragging does not scroll, zoom or select text", same(await p.locator("main").evaluate(m => [m.scrollLeft, m.scrollTop, visualViewport.scale, String(getSelection())]), [0, 0, 1, ""]));
     await touch("touchEnd", []);
-    const shown = () => p.evaluate(() => document.querySelectorAll("#toggles [aria-pressed=true]").length);
-    const small = await shown();
-    await p.setViewportSize({ width: 1920, height: 900 });
-    await p.waitForTimeout(100);
-    check("a larger window shows more panels", await shown() > small, small);
-    await p.setViewportSize({ width: 1024, height: 768 });
-    await p.waitForTimeout(100);
-    check("a smaller window shows fewer again", await shown() === small, small);
-    await p.click('#toggles button[data-n="4"]');
-    check("the fourth fader panel replaces the oldest", same(await p.evaluate(() => [...document.querySelectorAll("#toggles [aria-pressed=true]")].map(b => +b.dataset.n)), [2, 3, 4, 5]));
+    await p.setViewportSize({ width: 1920, height: 900 }); await p.waitForTimeout(100); await p.clear();
+    await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(50);
+    check("the whole console fits: a finger presses at once", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await touch("touchEnd", []);
+    await p.addStyleTag({ content: "::-webkit-scrollbar { width: 15px; height: 15px; }" });
+    await p.setViewportSize({ width: 1265, height: 768 }); await p.waitForTimeout(100);
+    check("a smaller window in which the console still fits: no swiping", await p.evaluate(() => { const main = document.querySelector("main"); return main.scrollWidth <= main.clientWidth; }));
+    await p.setViewportSize({ width: 1000, height: 768 }); await p.waitForTimeout(100);
+    const room = await p.evaluate(() => { const main = document.querySelector("main"); return [main.offsetHeight - main.clientHeight, main.scrollHeight - main.clientHeight]; });
+    check("a scrollbar that takes room: the page does not scroll down", same(room, [15, 0]), room);
+  },
+
+  async "Swiping on a phone"(check) {
+    const p = await open("?demo", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    const cdp = await p.context().newCDPSession(p), touch = toucher(cdp);
+    const left = () => p.evaluate(() => document.querySelector("main").scrollLeft);
+    const swipe = async (selector, x, y = 0) => {
+      const [fromX, fromY] = await p.at(selector);
+      await cdp.send("Input.synthesizeScrollGesture", { x: fromX, y: fromY, xDistance: x, yDistance: y, gestureSourceType: "touch", speed: 900 });
+      await p.waitForTimeout(100);
+    };
+    const back = () => p.evaluate(() => { document.querySelector("main").scrollLeft = 0; });
+    const drag = async (points, ms = 20) => { for (let i = 1; i <= 6; i++) { await touch("touchMove", points(i)); await p.waitForTimeout(ms); } };
+    const ON = 'button[aria-label="On, strip 4"]', FADER = ".fader >> nth=3";
+    for (const selector of [ON, FADER]) {
+      await back(); await swipe(selector, -150);
+      check("viewing, from " + selector + ": scrolls without a message", await left() > 100 && await p.isHidden("#notice"), await left());
+    }
+    await back(); await p.touchscreen.tap(...await p.at(ON));
+    check("viewing: a tap explains that operating is off", /only viewing/.test(await p.innerText("#notice")));
+    await p.operate(); await p.clear();
+    await swipe(ON, -150);
+    check("operating, from a button: scrolls and presses nothing", await left() > 100 && !(await p.sent()).length, [await left(), await p.sent()]);
+    await back(); const before = await p.fader(3);
+    await swipe(FADER, -150, -12);
+    check("operating, from a fader and not quite level: scrolls and does not touch it", await left() > 100 && !(await p.sent()).length && await p.fader(3) === before, [await left(), await p.sent(), before, await p.fader(3)]);
+    await back(); await swipe(FADER, 0, -60);
+    check("operating: a fader still moves up", await p.fader(3) > before && await left() === 0, [before, await p.fader(3)]);
+    const was = await p.fader(3), [fx, fy] = await p.at(FADER);
+    await touch("touchStart", [[fx, fy]]); await touch("touchMove", [[fx + 5, fy + 30]]); await p.waitForTimeout(40);
+    const moved = await p.fader(3);
+    await drag(i => [[fx - 15 * i, fy + 30]]);
+    check("a fader follows from the first movement, and then the page does not scroll", moved < was && await p.fader(3) === moved && await left() === 0, [was, moved, await p.fader(3), await left()]);
+    await touch("touchEnd", []);
+    await p.clear(); await p.touchscreen.tap(...await p.at(COUGH));
+    check("a short tap presses and releases", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.clear();
+    const [x, y] = await p.at(COUGH);
+    await touch("touchStart", [[x, y]]); await p.waitForTimeout(400);
+    await drag(i => [[x + 8 * i, y]]);
+    check("a held button stays pressed when the finger drifts", same(await p.sent(), [[1, 1060, 1]]) && await left() === 0, [await p.sent(), await left()]);
+    const [x2, y2] = await p.at(ON);
+    await touch("touchStart", [[x, y], [x2, y2]]);
+    await drag(i => [[x, y], [x2 - 15 * i, y2]]);
+    check("and when another finger swipes", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await touch("touchEnd", []); await p.waitForTimeout(40);
+    check("the finger lets go: released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(100); await touch("touchStart", [[x, y], [x2, y2]]);
+    await drag(i => [[x, y], [x2 - 15 * i, y2]], 60);
+    check("another finger swipes before the button is pressed: it still stays pressed", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await touch("touchEnd", []);
+    await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(200);
+    await touch("touchMove", [[x + 9, y]]); await p.waitForTimeout(300);
+    check("a finger that moves before the press: nothing is pressed", !(await p.sent()).length, await p.sent());
+    await touch("touchEnd", []);
+    await p.clear();
+    await touch("touchStart", [await p.at(COUGH)]);
+    await p.evaluate(() => window.dispatchEvent(new Event("blur"))); await p.waitForTimeout(400);
+    check("window loses focus before the press: nothing is pressed", !(await p.sent()).length, await p.sent());
+    await touch("touchEnd", []); await p.clear();
+    await p.focus(COUGH); await p.keyboard.down("Space"); await touch("touchStart", [await p.at(COUGH)]); await p.waitForTimeout(400);
+    await p.keyboard.up("Space"); await touch("touchEnd", []);
+    await p.waitForTimeout(40);
+    check("a key and a finger on the same button: pressed and released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+
+    await p.setViewportSize({ width: 1366, height: 1024 });
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 }); await p.waitForTimeout(100); await p.clear();
+    const pan = () => p.evaluate(() => visualViewport.offsetLeft), panned = [await pan()];
+    for (const selector of [COUGH, FADER]) { await swipe(selector, -60, -5); panned.push(await pan()); }
+    check("the console fits but is zoomed in: a swipe moves the page and operates nothing", !(await p.sent()).length && panned[0] < panned[1] && panned[1] < panned[2], [await p.sent(), panned]);
+    await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
+
+    await p.setViewportSize({ width: 844, height: 390 });
+    await p.goto(program.address + "?demo&faders=2"); await p.waitForTimeout(800); await p.operate(); await p.clear();
+    await swipe(COUGH, 0, -150);
+    check("a small console on a low screen: a swipe down the page presses nothing", await p.evaluate(() => document.querySelector("main").scrollTop) > 100 && !(await p.sent()).length, await p.sent());
+    check("and the bar stays in view", await p.evaluate(() => document.getElementById("bar").getBoundingClientRect().top) === 0);
   },
 
   async "WebSocket"(check) {
@@ -322,7 +400,7 @@ const parts = {
     check("unknown code: general sentence", /There is a problem/.test(await p.innerText("#empty")), await p.innerText("#empty"));
     const list = [FADERS, { ...FADERS, n: 2, title: "Modules 5-8", configured: false }];
     await send({ t: "panels", v: list }, status(), set(1104, 700));
-    check("list comes later: panels are there", await p.isHidden("#empty") && await p.locator(".panel:visible").count() === 2 && await p.fader(0) === 700);
+    check("list comes later: panels are there", await p.isHidden("#empty") && await p.locator(".panel").count() === 2 && await p.fader(0) === 700);
     check("not set up: title and sentence, no controls", /Modules 5-8[^]*has not been set up/.test(await p.innerText(".panel.empty")) && await p.locator(".panel.empty button, .panel.empty .fader").count() === 0);
     await send(status({ rack: false, problem: "no-connection" })); await send(set(1105, 400));
     check("console lost: sentence of the code in the bar, panels out of date", /no contact with the console/.test(await p.innerText("#status-sub")) && await p.isVisible(".stale-tag"));
@@ -330,16 +408,15 @@ const parts = {
     check("console back: only values that were sent again count", await p.fader(0) === 650 && await unknown(1));
     const again = { t: "panels", v: [...list, { ...FADERS, n: 3, title: "Modules 9-12" }, { n: 4, kind: "meter", title: "Meters", configured: true }] };
     await send(again, status());
-    check("new list: built again, old values are gone", await p.locator(".panel:visible").count() === 4 && await unknown(0));
+    check("new list: built again, old values are gone", await p.locator(".panel").count() === 4 && await unknown(0));
     const lit = () => p.evaluate(() => [...document.querySelectorAll(".meters i.on")].map(e => e.textContent || e.nextSibling.textContent).join(", "));
     await send(set(1024, 0, 4), set(1041, 1, 4));
     check("meter: 0 dB from the console is 0 on the scale, and a red light is on air", await p.evaluate(() => document.querySelector(".cover").style.transform) === "scaleY(0.15)" && await lit() === "ON AIR, Red light 1 on");
     await send(set(1050, 1, 4), set(1051, 99, 4), set(1052, 30, 4));
     check("end time without an hour", (await p.innerText(".meters")).includes("xx:30:00"), await p.innerText(".meters"));
-    await p.click('#toggles [data-n="4"]');
     await send(set(1024, -50, 4), set(1041, 0, 4));
-    await p.click('#toggles [data-n="4"]');
-    check("reopened meters show silence and the light is out", await p.locator(".cover").first().evaluate(e => e.style.transform) === "scaleY(1)" && await lit() === "");
+    const silent = await p.waitForFunction(() => document.querySelector(".cover").style.transform === "scaleY(1)", null, { timeout: 10000 }).catch(() => false);
+    check("the meter falls to silence and the light is out", silent && await lit() === "");
     const spoken = () => p.evaluate(() => [document.querySelector(".meters [role=status]"), ...document.querySelectorAll(".reds .sr")].map(e => e.textContent).filter(text => /^Not|off$/.test(text)).join());
     check("red lights that the console has not sent yet are not called off", await spoken() === "Red light 1 off", await spoken());
     await send(...[1042, 1043, 1044, 1045, 1046, 1047, 1048].map(o => set(o, 0, 4)));
@@ -410,19 +487,19 @@ const parts = {
       const [high, low] = [await centre(1023), await centre(0)];
       check("knob runs from 517 to 775", Math.abs(high - 517) < .6 && Math.abs(low - 775) < .6, [high, low]);
       if (top) continue;
-      check("1440 x 900: four fader panels and the monitor panel without scrolling", await p.evaluate(() => document.querySelectorAll(".panel:not([hidden])").length === 5 && document.documentElement.scrollWidth <= 1440 && document.documentElement.scrollHeight <= 900));
+      check("1440 x 900: the whole console without scrolling", await p.evaluate(() => document.querySelectorAll(".panel").length === 6 && document.querySelector("main").scrollWidth <= 1440 && document.documentElement.scrollHeight <= 900));
       const hits = await p.evaluate(() => {
         const bad = [];
         let beside = 0;
-        for (const e of document.querySelectorAll(".panel:not([hidden]) :is(button, [role=slider])")) {
+        for (const e of document.querySelectorAll(".panel :is(button, [role=slider])")) {
           const b = e.getBoundingClientRect();
           for (const [fx, fy] of [[.5, .5], [.2, .2], [.8, .2], [.2, .8], [.8, .8]]) if (!e.contains(document.elementFromPoint(b.x + b.width * fx, b.y + b.height * fy))) bad.push(e.getAttribute("aria-label"));
           if (e.classList.contains("sw") && document.elementFromPoint(b.x - 4, b.y + b.height / 2) === e && document.elementFromPoint(b.x + b.width / 2, b.bottom + 4) === e) beside++;
         }
-        return { bad, beside, all: document.querySelectorAll(".panel:not([hidden]) .sw").length };
+        return { bad, beside, all: document.querySelectorAll(".panel .sw").length };
       });
       check("every control reacts at its own place, buttons also just beside it", !hits.bad.length && hits.beside === hits.all, hits);
-      const wide = await p.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) .sw span")].filter(e => {
+      const wide = await p.evaluate(() => [...document.querySelectorAll(".panel .sw span")].filter(e => {
         const text = document.createRange();
         text.selectNodeContents(e);
         const t = text.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(), edge = e.parentElement.clientLeft * b.width / e.parentElement.offsetWidth;
@@ -448,7 +525,6 @@ const parts = {
     check("a new role shows without loading the page again", await p.isVisible("#mode") && await p.isHidden("#to-manage"));
     await send(me({ role: "manage" }));
     check("manager: switch and management page", await p.isVisible("#mode") && await p.locator("#to-manage").getAttribute("href") === "/manage");
-    check("the panel buttons fit beside a long name", await p.evaluate(() => { const nav = document.getElementById("toggles"); return nav.scrollWidth <= nav.clientWidth; }));
     await p.click("#mode");
     await send({ t: "panels", v: [FADERS] }, status(), me({ role: "manage", station: "Radio Two", color: "#008800" }));
     check("another console: the question closes and the name and colour follow", await p.isHidden("#ask") && await p.innerText("#title") === "Radio Two" && await p.evaluate(() => document.documentElement.style.getPropertyValue("--brand")) === "#008800");
@@ -554,14 +630,14 @@ const parts = {
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
     const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
     const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
-    const q = await open("#toon=1,2,3,4,5,6", { mock: busy, viewport: { width: 1366, height: 768 } });
+    const q = await open("", { mock: busy, viewport: { width: 1366, height: 768 } });
     await q.operate();
-    const places = () => q.evaluate(() => [...document.querySelectorAll(".panel:not([hidden]) button, #toggles button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
+    const places = () => q.evaluate(() => [...document.querySelectorAll(".panel button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
     const alone = await places();
     busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
     const together = await places();
     busy.send(people(operating)); await q.waitForTimeout(150);
-    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel:visible").count() === list.length && together === alone && await places() === alone);
+    check("somebody comes and goes while you operate: every button stays where it is", await q.locator(".panel").count() === list.length && together === alone && await places() === alone);
   },
 
   async "Management page"(check) {
@@ -645,20 +721,24 @@ const parts = {
     check("every control has a name", await p.evaluate(() => [...document.querySelectorAll("button, [role=slider], input")].every(e => (e.getAttribute("aria-label") || e.innerText || e.textContent || e.labels?.[0]?.textContent || "").trim())));
     await p.context().close();
     const q = await open("?demo&meters=0");
-    check("without a meter panel: no meters on the page", await q.locator(".meters").count() === 0 && await q.locator("#toggles button").count() === 5);
+    check("without a meter panel: no meters on the page", await q.locator(".meters").count() === 0 && await q.locator(".panel").count() === 5);
   },
 
   async "Layouts"(check) {
     const cases = [[1440, 900, ""], [1024, 768, ""], [1920, 1080, ""], [390, 844, ""], [1440, 900, "&faders=1"], [1024, 768, "&faders=1"], [1440, 900, "&faders=8"], [1024, 768, "&faders=8"], [1920, 1080, "&faders=8"],
-      [1440, 900, "&monitors=0"], [1024, 768, "&faders=8&monitors=0&meters=0"], [1440, 900, "&faders=2&monitors=2"], [1440, 900, "&faders=3&unconfigured=2"], [1440, 900, "&faders=2&top=10"], [820, 1180, "#toon=1,2,5,6"]];
+      [1440, 900, "&monitors=0"], [1024, 768, "&faders=8&monitors=0&meters=0"], [1440, 900, "&faders=2&monitors=2"], [1440, 900, "&faders=3&unconfigured=2"], [1440, 900, "&faders=2&top=10"], [820, 1180, ""]];
     await Promise.all([0, 1].map(async half => {
       for (const [width, height, query] of cases.filter((_, i) => i % 2 === half)) {
         const p = await open("?demo" + query, { viewport: { width, height } });
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height, size);
-        const times = await p.evaluate(() => [...document.querySelectorAll(".meters:not([hidden])")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
+        await p.shot(width + query.replace(/[&=]/g, "-"));
+        check(`${width} x ${height} ${query || "default"}: all panels shown`, await p.locator(".panel:visible").count() === await p.evaluate(() => Axum.sim.panels.length));
+        const right = await p.evaluate(() => { document.querySelector("main").scrollLeft = 1e5; return [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right; });
+        check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, right <= width, right);
+        await p.waitForTimeout(50);                // the browser lays out the meters after scrolling
+        const times = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
-        await p.shot(width + query.replace(/[&=#,]/g, "-"));
         await p.context().close();
       }
     }));
@@ -668,7 +748,7 @@ const parts = {
 /* On its own, after the rest: the measurement says nothing with other pages at work. */
 const last = {
   async "Meters"(check) {
-    const p = await open("?demo#toon=1,2,5,6");
+    const p = await open();
     const gaps = await p.evaluate(() => new Promise(done => {
       const list = [];
       let before = performance.now();
@@ -686,7 +766,7 @@ const last = {
   const began = Date.now();
   if (SHOTS) fs.mkdirSync(SHOTS, { recursive: true });
   program = await startProgram();
-  browser = await chromium.launch();
+  browser = await chromium.launch({ ignoreDefaultArgs: ["--hide-scrollbars"] });
 
   let passed = 0, failed = 0;
   const run = async ([name, part]) => {

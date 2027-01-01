@@ -1,14 +1,16 @@
 /* The panels are drawn after the console and scale as a whole to the height of the screen. */
-main { flex: 1 0 auto; display: flex; flex-direction: column; }
+html { overscroll-behavior-x: contain; }
+main { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
 #empty { margin: auto; padding: 24px; max-width: 44ch; text-align: center; font-size: 16px; line-height: 24px; color: #fff; }
 #empty:not([hidden]) + #panels { display: none; }
-#panels { --scale: 1; flex: 1 0 auto; display: flex; justify-content: center; align-items: center; gap: 2px; padding: 8px; }
+#panels { --scale: 1; flex: 1 0 auto; min-width: max-content; display: flex; justify-content: center; align-items: center; gap: 2px; padding: 8px; }
 .panel {
   flex: none; position: relative; width: calc(1px * var(--width) * var(--scale)); height: calc(1024px * var(--scale));
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .fbp { --width: 392; --cut: 50px; }            /* the empty edges of the console panel are cut off */
 .crm { --width: 246; --cut: 0px; }
+.meters { content-visibility: auto; }          /* the browser can skip drawing them far off screen */
 .plate {
   position: absolute; left: 0; top: 0; width: calc(1px * var(--width)); height: 1024px; overflow: hidden;
   transform: scale(var(--scale)); transform-origin: 0 0;
@@ -39,8 +41,11 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 .art .word.small { font-size: 7px; }
 .art .name text { font-size: 56px; }
 
+/* While operating, a finger that starts on a fader only swipes sideways. What is in use does not swipe, see controls.js. */
+[data-mode="operate"] .panel :is(.fader, .dial) { touch-action: pan-x; }
+
 /* Buttons. ::after makes the area that reacts larger than the button, up to halfway the next one. */
-.panel button { touch-action: none; padding: 0; }
+.panel button { padding: 0; }
 .panel button::after { content: ""; position: absolute; }
 .sw {
   --middle: #fafbfc; --cap: #eceef0; --light: #dcdee1; --side: #c0c3c7; --dark: #9fa2a7;
@@ -79,7 +84,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 .led.on { background: #2cf05a; border-color: #17833a; }
 .led.red.on { background: #ff2b23; border-color: #8f1d18; }
 
-.fader { touch-action: none; cursor: ns-resize; }
+.fader, .dial { cursor: ns-resize; }
 .track { position: absolute; inset: 28px auto 28px 0; width: 36px; }
 .carriage { position: absolute; inset: 0; pointer-events: none; transition: transform .1s linear; }
 .fader-cap {                                   /* matt black, hollow for the finger, one thin white line */
@@ -101,7 +106,6 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 }
 .fader.unknown .fader-cap, .dial.unknown .hand { display: none; }
 
-.dial { touch-action: none; cursor: ns-resize; }
 .hand { inset: 14px 10px; }
 .hand::before { content: ""; position: absolute; inset: 0; border-radius: 16px; }
 .dial .hand::after { content: ""; position: absolute; left: 15px; top: 4px; width: 2px; height: 9px; background: #f2f2f2; }

@@ -2,6 +2,7 @@
 {
   const { el, t } = Axum;
   const $ = id => document.getElementById(id);
+  const main = $("panels").parentElement;
   const IDLE_MS = 120000;                      // the program ends operating after 2 minutes without use
   const WARN_MS = 30000;
 
@@ -16,8 +17,7 @@
     role: "",                                  // of the user
     operator: undefined,                       // who operates, from the list of people
   };
-  let chosen = false;                          // the user picked which panels to see
-  let panels = [], roots = new Map(), order = [];   // order: numbers of the panels on screen, longest shown first
+  let panels = [];
 
   const live = () => state.open && state.rack;
   const operating = () => live() && state.granted && state.asked;
@@ -25,6 +25,7 @@
   const controls = new Axum.Controls({
     store,
     mayOperate: operating,
+    maySwipe: () => visualViewport.scale > 1 || main.scrollWidth > main.clientWidth || main.scrollHeight > main.clientHeight,
     emit(n, o, v) {
       if (!operating() || !link.send({ t: "sensor", n, o, v })) return false;
       state.lastSensor = Date.now();
@@ -135,86 +136,27 @@
     panels = list.filter(p => Axum.builders[p.kind]);
     Axum.meters.reset();
     let strips = 1;
-    roots = new Map(panels.map(p => {
+    $("panels").replaceChildren(...panels.map(p => {
       const root = p.configured === false ? Axum.emptyPanel(p) : Axum.builders[p.kind](p, { store, controls }, strips);
       if (p.kind === "fader") strips += 4;
-      return [p.n, root];
+      return root;
     }));
-    $("panels").replaceChildren(...roots.values());
-    order = order.filter(n => roots.has(n));
-    if (panels.length && !(chosen && order.length)) order = initialOrder();
-    $("toggles").replaceChildren(...panels.map(p => {
-      const b = el("button", "", null, p.title);
-      b.dataset.n = p.n;
-      b.onclick = () => toggle(p.n);
-      return b;
-    }));
-    showPanels();
-  }
-
-  /* ---------- Which panels are on screen ---------- */
-  /* Panels are 1024 high and scale as a whole. */
-  const WIDTH = { fader: 392, monitor: 246, meter: 246 }, HEIGHT = 1024, GAP = 2, EDGE = 8;
-  const NARROW = 0.75;                         // panels do not get smaller than this to make room for another one
-  const LOW = 0.6;                             // on a very low screen the page scrolls instead
-
-  function scales(list) {
-    const width = list.reduce((sum, n) => sum + WIDTH[panels.find(p => p.n === n).kind], 0);
-    const room = document.documentElement.clientWidth - 2 * EDGE - GAP * (list.length - 1);
-    return {
-      byWidth: room / width,
-      byHeight: Math.max(LOW, (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT),
-    };
-  }
-  const fits = list => { const { byWidth, byHeight } = scales(list); return byWidth >= Math.min(NARROW, byHeight); };
-
-  function initialOrder() {
-    const wanted = (new URLSearchParams(location.hash.slice(1)).get("toon") || "").split(",").map(Number).filter(n => roots.has(n));
-    if (wanted.length) return wanted;
-    const rank = { monitor: 0, fader: 1, meter: 2 };
-    const list = [];
-    for (const p of [...panels].sort((a, b) => rank[a.kind] - rank[b.kind])) if (fits([...list, p.n])) list.push(p.n);
-    return list.length > 1 ? list : [panels[0].n];
-  }
-  function toggle(n) {
-    chosen = true;
-    controls.releaseAll();
-    if (order.includes(n)) { if (order.length > 1) order = order.filter(x => x !== n); }
-    else {
-      order.push(n);
-      /* If it does not fit, the fader panel that has been there longest makes room. */
-      while (!fits(order)) {
-        const old = order.find(x => x !== n && panels.find(p => p.n === x).kind === "fader") ?? order.find(x => x !== n);
-        if (old === undefined) break;
-        order = order.filter(x => x !== old);
-      }
-    }
-    history.replaceState(null, "", "#toon=" + [...order].sort((a, b) => a - b).join(","));
-    showPanels();
-  }
-  function showPanels() {
-    for (const [n, root] of roots) root.hidden = !order.includes(n);
-    for (const b of $("toggles").children) b.setAttribute("aria-pressed", String(order.includes(Number(b.dataset.n))));
     layout();
-    render();
   }
-  /* Many panels: the panel buttons get a row of their own. The panels take what is left. */
+
+  /* ---------- Size of the panels ---------- */
+  /* Panels are 1024 high and scale as a whole. The whole console is on the page: if it would get too small
+     to operate, the page scrolls. Sideways if possible, and on a very low screen also down. */
+  const WIDTH = { fader: 392, monitor: 246, meter: 246 }, HEIGHT = 1024, GAP = 2, EDGE = 8;
+  const SMALL = 0.6;
+
   function layout() {
-    const nav = $("toggles");
-    $("bar").classList.remove("two-rows");
-    $("bar").classList.toggle("two-rows", nav.scrollWidth > nav.clientWidth);
-    if (!order.length) return;
-    const { byWidth, byHeight } = scales(order);
-    $("panels").style.setProperty("--scale", Math.min(byWidth, byHeight).toFixed(4));
+    const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
+    const byWidth = (main.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
+    const byHeight = (main.clientHeight - 2 * EDGE) / HEIGHT;
+    $("panels").style.setProperty("--scale", Math.max(SMALL, byWidth < SMALL ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
   }
-  window.addEventListener("resize", () => {
-    /* A larger or smaller window gets the panels that fit, until someone chooses panels. */
-    const list = chosen || !panels.length ? order : initialOrder();
-    if (list.join() === order.join()) return layout();
-    controls.releaseAll();
-    order = list;
-    showPanels();
-  });
+  new ResizeObserver(layout).observe(main);    // the window, another row in the bar or a scrollbar
 
   /* ---------- Operating on and off ---------- */
   const dialog = $("ask");
@@ -299,12 +241,11 @@
     $("mode").disabled = !live() || !panels.length;
     $("mode").setAttribute("aria-checked", String(on));
     write($("mode-text"), t(on ? "modeOn" : "modeOff"));
-    Axum.meters.run(live() && !store.fresh && panels.some(p => p.kind === "meter" && order.includes(p.n)));
+    Axum.meters.run(live() && !store.fresh);
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
 
   /* ---------- Start ---------- */
-  new MutationObserver(layout).observe($("bar"), { childList: true, subtree: true });   // another text can need another row
   const link = new Axum.WebSocketLink(location.origin.replace("http", "ws") + "/ws", handlers);
   link.start();
 }
