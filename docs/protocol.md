@@ -105,7 +105,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | Address | Who | What |
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
-| `GET /status` | everybody | for monitoring: whether the console has loaded at least one panel, the problem code and the version |
+| `GET /status` | everybody | for monitoring: `console`, the problem code and the version. `console` is true when there is contact with the console, all panels that are set up have an address, at least one of them is loaded and no other program uses them |
 | `GET /state` | other programs with the key | what the panels show, see below. Without `AXUMWEB_STATE_KEY` this address does not exist |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
