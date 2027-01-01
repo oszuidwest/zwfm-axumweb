@@ -640,6 +640,8 @@ const parts = {
     check("nothing to tell: the same release, or none at all", same(await notice("v1.1.0", "v1.1.0"), []) && same(await notice("v1.1.0"), []) && asked === 3, asked);
     check("a trial version and a build of a developer do not ask", same(await notice("v1.2.0-beta.1", "v1.1.0"), []) && same(await notice("dev", "v1.1.0"), []) && asked === 3, asked);
     await p.unroute("**/manage");
+    await p.goto(program.address + "manage"); await p.evaluate(() => document.querySelectorAll(".manage ul li + li").forEach(e => e.remove()));
+    check("a list with one person shows", await p.locator(".manage ul li").isVisible());
 
     await p.setViewportSize({ width: 390, height: 844 }); await p.goto(program.address + "manage"); await p.waitForTimeout(300);
     check("fits on a phone", await p.evaluate(() => document.documentElement.scrollWidth <= 390));
