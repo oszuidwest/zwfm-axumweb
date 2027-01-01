@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml/badge.svg)](https://github.com/oszuidwest/zwfm-axumweb/actions/workflows/ci.yml)
 
-Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. It also shows the meters and the red lights. If the console does not fit on the screen, you swipe sideways. People log in with their Microsoft account. It runs in Docker on a Linux computer.
+Shows a D&R Axum radio console in the browser and lets one person at a time operate it: faders, buttons, displays and the monitor panel. It also shows the meters and the red lights. If the console does not fit on the screen, you swipe to the rest of it. People log in with their Microsoft account. It runs in Docker on a Linux computer.
 
 It reads from the console which panels there are and what the buttons are called. It only reads from the console's database.
 

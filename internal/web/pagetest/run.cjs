@@ -339,13 +339,7 @@ const parts = {
 
     await p.setViewportSize({ width: 1366, height: 1024 });
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1.5 }); await p.waitForTimeout(100); await p.clear();
-    for (const selector of [COUGH, ".fader"]) {
-      const [zx, zy] = await p.at(selector);
-      await touch("touchStart", [[zx, zy]]);
-      for (let i = 1; i <= 5; i++) await touch("touchMove", [[zx + 12 * i, zy - i]]);
-      await touch("touchEnd", []);
-    }
-    await p.waitForTimeout(40);
+    for (const selector of [COUGH, ".fader"]) await swipe(selector, 60, -5);
     check("the console fits but is zoomed in: a swipe operates nothing", !(await p.sent()).length && !await p.evaluate(() => document.body.classList.contains("scrolls")), await p.sent());
     await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
 
@@ -732,14 +726,13 @@ const parts = {
         const p = await open("?demo" + query, { viewport: { width, height } });
         const size = await p.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.scrollHeight]);
         check(`${width} x ${height} ${query || "default"}: no page scrolling`, size[0] <= width && size[1] <= height, size);
-        const last = () => p.evaluate(() => [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right);
+        await p.shot(width + query.replace(/[&=]/g, "-"));
         const end = await p.evaluate(() => { const main = document.querySelector("main"); main.scrollLeft = 1e5; return main.scrollLeft; });
-        check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, await last() <= width && (end > 0) === await p.evaluate(() => document.body.classList.contains("scrolls")), [await last(), end]);
+        const right = await p.evaluate(() => [...document.querySelectorAll(".panel")].at(-1).getBoundingClientRect().right);
+        check(`${width} x ${height} ${query || "default"}: the last panel can be reached`, right <= width && (end > 0) === await p.evaluate(() => document.body.classList.contains("scrolls")), [right, end]);
         await p.waitForTimeout(50);                // meters are only drawn on screen
         const times = await p.evaluate(() => [...document.querySelectorAll(".meters")].map(e => [e.innerText, [...e.querySelectorAll(".lcd")].every(lcd => lcd.scrollWidth <= lcd.clientWidth)]));
         check(`${width} x ${height} ${query || "default"}: all times of the meters show and fit`, times.every(([text, fits]) => fits && /Mic open +0:0\d\s*End +\d\d:00:00 30s/.test(text)), times);
-        await p.evaluate(() => { document.querySelector("main").scrollLeft = 0; });
-        await p.shot(width + query.replace(/[&=]/g, "-"));
         await p.context().close();
       }
     }));
