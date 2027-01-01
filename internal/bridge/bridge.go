@@ -292,13 +292,15 @@ func (b *Bridge) serve(ctx context.Context, c *connection) error {
 				b.release(n)
 			}
 			b.mu.Unlock()
-			return c.Send(b.outgoing()...)
-		case m, ok := <-c.received:
+			return c.send(b.outgoing())
+		case messages, ok := <-c.received:
 			if !ok {
 				return c.err
 			}
 			b.mu.Lock()
-			b.handle(m, time.Now())
+			for _, m := range messages {
+				b.handle(m, time.Now())
+			}
 			b.mu.Unlock()
 		case <-ticker.C:
 			b.mu.Lock()
@@ -309,7 +311,7 @@ func (b *Bridge) serve(ctx context.Context, c *connection) error {
 			}
 		case <-b.wake:
 		}
-		if err := c.Send(b.outgoing()...); err != nil {
+		if err := c.send(b.outgoing()); err != nil {
 			return err
 		}
 	}

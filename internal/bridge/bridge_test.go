@@ -77,14 +77,14 @@ func TestCardDataStaysInside(t *testing.T) {
 			t.Errorf("object %d could be operated", object)
 		}
 	}
-	s.stop()
 	s.viewer.mu.Lock()
-	defer s.viewer.mu.Unlock()
 	for u := range s.viewer.values {
 		if u.Panel == 2 && u.Object >= 1086 {
-			t.Errorf("subscriber got %v", u)
+			t.Errorf("subscriber got object %d", u.Object)
 		}
 	}
+	s.viewer.mu.Unlock()
+	s.stop()
 	if log := s.log.String(); !strings.Contains(log, "in contact") || strings.Contains(log, "secret") {
 		t.Errorf("log:\n%s", log)
 	}
