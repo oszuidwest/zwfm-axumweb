@@ -50,7 +50,7 @@
         if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
         else if (msg.t === "status") onStatus(msg);
         else if (msg.t === "notice") onNotice(msg.v);
-        else if (msg.t === "touch") { if (live()) controls.touch(msg.n, msg.o, msg.v, msg.name); }
+        else if (msg.t === "touch") controls.touch(msg.n, msg.o, msg.v);
         else if (msg.t === "people") onPeople(msg.v);
         else if (msg.t === "me") onMe(msg);
         else if (msg.t === "panels") onPanels(msg.v);
@@ -64,7 +64,6 @@
       endOperating(operating() ? t("endedOffline") : "");
       Object.assign(state, { open: false, rack: false, busy: false, problem: "" });
       onPeople([]);
-      controls.clearTouches();
       store.expire();
       closeDialog();
       render();
@@ -74,7 +73,7 @@
   function onStatus(msg) {
     const was = operating(), hadRack = state.rack;
     if (msg.rack && !hadRack) state.lostAt = null;
-    if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); controls.clearTouches(); }
+    if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); }
     Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? t("problem." + msg.problem) : "" });
     /* Why it ended comes as a notice, before or after this status. */
     if (was && !operating()) endOperating(t(msg.rack ? "endedOther" : "endedConsole"));
@@ -88,10 +87,7 @@
   const REFUSALS = new Set(["busy", "no-console"]);
   function onNotice(code) {
     const text = named("notice." + code);
-    if (state.waiting) {
-      if (code === "busy") state.busy = true;          // the dialog now offers to take over
-      answer(code === "busy" ? "" : text);             // the dialog says who it is
-    }
+    if (state.waiting) answer(code === "busy" ? "" : text);   // busy: the dialog says who it is and offers to take over
     else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
     else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
   }
@@ -102,15 +98,13 @@
     if (list.length) $("people").hidden = false;
     /* Alone: nothing to see, but the button keeps its place. Otherwise the panels would move under the hand of
        whoever operates when somebody else comes or goes. */
-    $("people").classList.toggle("alone", list.length < 2);
     if (list.length < 2) $("people").open = false;
-    $("people").classList.toggle("operated", Boolean(state.operator));
     $("people-count").textContent = t("people", { count: list.length });
     $("people-list").replaceChildren(...list.map(p => {
       const line = el("li", p.operating ? "operated" : "");
       el("i", "", line).ariaHidden = "true";
       el("span", "", line, p.name).translate = false;
-      el("small", "", line, [p.you && t("you"), p.operating ? t("operates") : !p.you && t("watches")].filter(Boolean).join(", "));
+      el("small", "", line, [p.you && t("you"), p.operating && t("operates")].filter(Boolean).join(", ") || t("watches"));
       return line;
     }));
     updateDialog();

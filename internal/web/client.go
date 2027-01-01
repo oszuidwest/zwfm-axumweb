@@ -47,7 +47,7 @@ type client struct {
 	notice    string // code for this browser only, sent once
 	statusDue bool
 	sets      map[key]any
-	touches   map[key]touchMessage
+	touches   map[key]string // what somebody else uses, with the name
 }
 
 // follow subscribes to a source and forgets everything of the previous one.
@@ -133,11 +133,11 @@ func (c *client) setPeople(people []visitor) {
 	}
 }
 
-// setTouch tells the browser what somebody else does with a control.
-func (c *client) setTouch(k key, held bool, name string) {
+// setTouch tells the browser which control somebody else uses.
+func (c *client) setTouch(k key, name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.touches[k] = touchMessage{"touch", k.panel, k.object, held, name}
+	c.touches[k] = name
 	c.signal()
 }
 
@@ -170,7 +170,7 @@ func (c *client) take() []any {
 		c.meDue = false
 	}
 	if c.peopleDue { // before the panels: the page fits them under the bar
-		messages = append(messages, peopleMessage{"people", c.people})
+		messages = append(messages, plainMessage{"people", c.people})
 		c.peopleDue = false
 	}
 	if c.helloDue {
@@ -190,13 +190,13 @@ func (c *client) take() []any {
 		messages = append(messages, status)
 	}
 	if c.notice != "" {
-		messages = append(messages, noticeMessage{"notice", c.notice})
+		messages = append(messages, plainMessage{"notice", c.notice})
 	}
 	for k, v := range c.sets {
 		messages = append(messages, valueMessage{"set", k.panel, k.object, v})
 	}
-	for _, t := range c.touches {
-		messages = append(messages, t)
+	for k, name := range c.touches {
+		messages = append(messages, valueMessage{"touch", k.panel, k.object, name})
 	}
 	clear(c.sets)
 	clear(c.touches)

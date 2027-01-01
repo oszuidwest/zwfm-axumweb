@@ -36,11 +36,6 @@ func (s *Server) join(c *client) bool {
 	s.clients[c] = struct{}{}
 	c.busy = s.operator != nil
 	c.follow(s.source)
-	if s.operator != nil {
-		for k := range s.operator.pressed {
-			c.setTouch(k, true, s.operator.user.Name)
-		}
-	}
 	s.tellPeople()
 	return true
 }
@@ -52,9 +47,8 @@ func (s *Server) leave(c *client) {
 	c.unsubscribe()
 	if s.operator == c {
 		s.setOperator(nil, "")
-	} else {
-		s.tellPeople()
 	}
+	s.tellPeople()
 }
 
 // tellPeople tells every browser who has the page open. A person with more than one
@@ -73,16 +67,6 @@ func (s *Server) tellPeople() {
 			people[i] = visitor{u.Name, s.operator != nil && s.operator.user.ID == u.ID, u.ID == c.user.ID}
 		}
 		c.setPeople(people)
-	}
-}
-
-// showTouch tells the other browsers which control the operator holds or has just used.
-// s.mu is held.
-func (s *Server) showTouch(k key, held bool) {
-	for c := range s.clients {
-		if c != s.operator {
-			c.setTouch(k, held, s.operator.user.Name)
-		}
 	}
 }
 
@@ -127,7 +111,6 @@ func (s *Server) setOperator(next *client, notice string) {
 			if err := s.source.surface.Sensor(k.panel, k.object, 0); err != nil {
 				s.log.Warn("button not released", "panel", k.panel, "object", k.object, "error", err)
 			}
-			s.showTouch(k, false)
 		}
 		clear(old.pressed)
 		s.log.Info("operating stopped", "browser", old.addr)
@@ -160,10 +143,8 @@ func (s *Server) recheck(c *client) bool {
 	}
 	if ok {
 		c.setMe(s.who(user))
-		if c.user.Name != user.Name {
-			c.user = user
-			s.tellPeople()
-		}
+		c.user = user
+		s.tellPeople()
 	}
 	return ok
 }
@@ -222,21 +203,25 @@ func (s *Server) sensor(c *client, m request) {
 	}
 	c.last = time.Now()
 	c.idle.Reset(s.idleAfter)
-	k, held := key{m.N, m.O}, isButton(kind, m.O) && value != 0
-	_, repeat := c.pressed[k]
-	if held {
-		c.pressed[k] = c.last
-		if repeat {
-			return
+	k := key{m.N, m.O}
+	for other := range s.clients {
+		// A fader shows by its touch; more messages would delay its movements.
+		if other != c && (kind != "fader" || m.O < 1104 || m.O > 1107) {
+			other.setTouch(k, c.user.Name)
 		}
-	} else {
-		delete(c.pressed, k)
+	}
+	if isButton(kind, m.O) {
+		_, held := c.pressed[k]
+		if value == 0 {
+			delete(c.pressed, k)
+		} else {
+			c.pressed[k] = c.last
+		}
+		if held && value != 0 {
+			return // only a repeat
+		}
 	}
 	if err := s.source.surface.Sensor(m.N, m.O, value); err != nil {
 		s.log.Warn("operation not sent", "panel", m.N, "object", m.O, "error", err)
-		return
-	}
-	if kind != "fader" || m.O < 1104 || m.O > 1107 { // a fader shows by its touch; more messages would delay its movements
-		s.showTouch(k, held)
 	}
 }

@@ -5,7 +5,7 @@ Axum.Controls = class {
   static SETTLE_MS = 300;        // after letting go: wait for the last echo of the console
   static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
   static SEND_MS = 50;           // a fader sends at most 20 times per second
-  static TOUCH_MS = 1000;        // how long the name of somebody else stays after a tap
+  static TOUCH_MS = 1000;        // how long the name of somebody else stays
   static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
 
   /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
@@ -24,20 +24,16 @@ Axum.Controls = class {
 
   /* Shows on el when somebody else uses one of these objects, see touch. */
   mark(el, n, ...objects) {
-    const mark = { el, held: 0, timer: 0 };
+    const mark = { el, timer: 0 };
     for (const o of objects) if (o) this.marks.set(n + ":" + o, mark);
   }
-  /* Somebody else holds a control or has just used it: the name stays until a second later. */
-  touch(n, o, held, name) {
+  /* Somebody else uses a control. What is held comes again every REPEAT_MS, so the name stays. */
+  touch(n, o, name) {
     const mark = this.marks.get(n + ":" + o);
     if (!mark) return;
-    if (held) mark.held = o; else if (mark.held === o) mark.held = 0;
     mark.el.dataset.by = name;
     clearTimeout(mark.timer);
-    if (!mark.held) mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
-  }
-  clearTouches() {
-    for (const mark of this.marks.values()) { clearTimeout(mark.timer); mark.held = 0; delete mark.el.dataset.by; }
+    mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
   }
 
   hold(id, end) {

@@ -95,7 +95,7 @@ main { flex: 1 0 auto; display: flex; flex-direction: column; }
 [data-by]::before {
   content: attr(data-by); position: absolute; z-index: 5; bottom: calc(100% + 8px); left: 50%;
   --at: calc(var(--x) - var(--cut));           /* a name of the full width stays within the plate */
-  transform: translateX(calc(max(0px, 58px - var(--at)) - max(0px, var(--at) + 58px - 1px * var(--width)) - 50%));
+  transform: translateX(calc(clamp(58px, var(--at), 1px * var(--width) - 58px) - var(--at) - 50%));
   box-sizing: border-box; max-width: 116px; padding: 0 8px; border-radius: 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   background: var(--yellow); color: #221a02; font-size: 14px; line-height: 22px; font-weight: 500; pointer-events: none;
 }

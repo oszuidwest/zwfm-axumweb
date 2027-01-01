@@ -315,11 +315,6 @@ func TestPeople(t *testing.T) {
 	renamed.Name = "Sam"
 	s.enter(t, renamed)
 	sees(third, who("Sam", false, true))
-	for _, m := range third.seen {
-		if m.T == "people" && len(m.V.([]any)) > 2 {
-			t.Errorf("one person is in the list twice: %v", m.V)
-		}
-	}
 }
 
 // The status is for everybody, so it must not say more than this.

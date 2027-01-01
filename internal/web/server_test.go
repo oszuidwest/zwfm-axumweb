@@ -429,37 +429,23 @@ func TestTakeover(t *testing.T) {
 	e.eventually(t, time.Second, []operation{{1, 1040, 1}, {1, 1040, 0}, {1, 1041, 1}, {1, 1041, 0}})
 }
 
-// The others see what the operator holds, and for a moment what was used. The operator
-// gets nothing about itself.
+// The others see what the operator uses, and again with every repeat of what is held. The
+// operator gets nothing about itself.
 func TestTouches(t *testing.T) {
 	t.Parallel()
 	e := start(t, nil)
 	first, second := e.dial(t), e.dial(t)
 	first.mustOperate()
-	touched := func(b *browser, object uint16, held bool) {
-		t.Helper()
-		b.until(fmt.Sprintf("touch of %d, held %v", object, held), func(m message) bool {
-			return m.T == "touch" && m.N == 1 && m.O == object && m.V == held && m.Name == "Demo"
+	first.sensor(1, 1104, 500) // shows by the touch of the fader
+	for _, object := range []uint16{1040, 1040, 1032} {
+		first.sensor(1, object, 1)
+		second.until(fmt.Sprintf("touch of %d", object), func(m message) bool {
+			return m.T == "touch" && m.N == 1 && m.O == object && m.V == "Demo"
 		})
 	}
-	first.sensor(1, 1040, 1)
-	touched(second, 1040, true)
-	first.sensor(1, 1104, 500) // shows by the touch of the fader
-	first.sensor(1, 1032, 1)
-	touched(second, 1032, false)
-	touched(e.dial(t), 1040, true) // joins while the button is held
-	first.sensor(1, 1041, 1)
-	touched(second, 1041, true)
-	first.sensor(1, 1041, 0)
-	touched(second, 1041, false)
-
-	third := e.dial(t)
-	third.mustAnswer("operating", true)
-	touched(second, 1040, false) // the program let go of it
-	third.sensor(1, 1042, 1)
-	touched(first, 1042, true)
+	first.mustAnswer("operating", true)
 	for _, m := range slices.Concat(first.seen, second.seen) {
-		if m.T == "touch" && (m.O == 1104 || slices.Contains(first.seen, m) && m.O != 1042) {
+		if m.T == "touch" && (m.O == 1104 || slices.Contains(first.seen, m)) {
 			t.Errorf("touch that nobody needs, or of the operator itself: %+v", m)
 		}
 	}
