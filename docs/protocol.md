@@ -156,6 +156,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
 | `GET /status` | everybody | for monitoring: whether the panels can be operated, the problem code and the version |
+| `GET /state` | other programs with the key | what the panels show, see below. Without `AXUMWEB_STATE_KEY` this address does not exist |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
 | `POST /manage/{name}` | managers | one change: the form field `value` for the value with that name |
@@ -175,3 +176,32 @@ The program fills in the login and the management page itself (`internal/web/pag
 The address of the page is no setting. The program sends people back from Microsoft to `https://` plus the host name that their browser asked for, and Microsoft only accepts the redirect URIs that are registered with the application. The cookies carry the `__Host-` prefix, so a browser returns them to that host name only: a web site that points a name of its own at the program finds nobody logged in there. Only a browser on the computer itself, at `localhost` or a loopback address, goes without https.
 
 A new address is one line in `routes` of `internal/web`, in the group that says who may have it: without a login, logged in, or managers.
+
+## State for other programs
+
+`GET /state` with the header `Authorization: Bearer` and the key of `AXUMWEB_STATE_KEY` answers with what the console sent last. Ask again for a newer state. A missing or wrong key gets status 401.
+
+```json
+{
+  "console": true,
+  "problem": "",
+  "red_lights": [true, false, null, null, null, null, null, null],
+  "strips": [
+    {"panel": "Modules 1-4", "display": ["Mod 1", "Mic 1"], "open": true, "on": ["PGM", "ON"]},
+    {"panel": "Modules 1-4", "display": ["Mod 2", "Mic 2"], "open": false, "on": ["PGM"]}
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `console`, `problem` | as in `/status`. Without the console the two lists are empty. It takes about 4 seconds to notice that the console is gone |
+| `red_lights` | red light 1 to 8 of the meter panel. Empty without a meter panel that is set up; with a second one its eight follow |
+| `strips` | the four strips of every fader panel that is set up, in the order of the page. The example shows two. Find a strip by its `panel` and its place in that panel: the place in the whole list changes when the panels on the console change |
+| `display` | the two lines of the display. What they show is a setting of the console |
+| `open` | the fader stands where the console counts a module as open: above about -80 dB. It follows only the position. After steps of the encoder just around that limit, or for a fader that controls a bus instead of a module, the console can decide otherwise. It says nothing about the *On* button |
+| `on` | texts of the buttons that are on for the console, whatever their colour. A button without a text is left out |
+
+A red light or `open` is `null` as long as the console has not sent it: for a moment after it comes back, and longer when it has no function on the console. Do not take `null` for off or closed.
+
+If a position of a module fader gets lost, `open` keeps the old value until the next position arrives. The page has the same limit.

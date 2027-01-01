@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"sync"
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
@@ -31,11 +32,12 @@ func (s *Server) routes() *http.ServeMux {
 	files := http.FileServerFS(static)
 	mux := http.NewServeMux()
 
-	// Without a login. This says nothing about people or panels.
+	// Without a login. Only /state says something about the panels, and nothing here about people.
 	for _, name := range []string{"/icon.png", "/css/app.css", "/js/objects.js", "/js/texts.js", "/js/page.js"} {
 		mux.Handle("GET "+name, files)
 	}
 	mux.HandleFunc("GET /status", s.status)
+	mux.HandleFunc("GET /state", s.state) // with a key
 	mux.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.gate.Check(s.gate.Token(r)); ok {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
@@ -90,20 +92,24 @@ func (s *Server) routes() *http.ServeMux {
 
 // status is for monitoring: whether the program runs and whether the panels can be operated.
 func (s *Server) status(w http.ResponseWriter, _ *http.Request) {
-	s.mu.Lock()
-	surface := s.source.surface
-	s.mu.Unlock()
-	first := make(chan bridge.State, 1)
-	cancel := surface.Subscribe(func(state bridge.State, _ []bridge.Update) {
-		select {
-		case first <- state:
-		default:
-		}
-	})
-	defer cancel()
-	state := <-first
+	_, state, _ := s.now()
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"console": state.Rack, "problem": state.Problem, "version": Version}) // the caller may be gone
+}
+
+// now returns the console with its state and values at this moment.
+func (s *Server) now() (src *source, state bridge.State, values []bridge.Update) {
+	s.mu.Lock()
+	src = s.source
+	s.mu.Unlock()
+	var once sync.Once
+	first := make(chan struct{})
+	cancel := src.surface.Subscribe(func(now bridge.State, all []bridge.Update) {
+		once.Do(func() { state, values = now, all; close(first) })
+	})
+	defer cancel()
+	<-first
+	return src, state, values
 }
 
 // ServeHTTP sets what holds for every answer.
