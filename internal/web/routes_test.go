@@ -40,7 +40,7 @@ func open(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	gate := access.New(access.Config{Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: login.URL}, store, log)
+	gate := access.New(access.Config{Tenant: entra.Tenant, ClientID: entra.ClientID, Authority: login.URL}, store, log)
 	e := serveTest(t, gate, nil, nil)
 	e.login = login
 	return e

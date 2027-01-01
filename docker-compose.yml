@@ -8,7 +8,6 @@ services:
     environment: # from .env
       - AXUMWEB_TENANT_ID
       - AXUMWEB_CLIENT_ID
-      - AXUMWEB_CLIENT_SECRET
       - AXUMWEB_ADMIN
       - AXUMWEB_STATE_KEY
     volumes:

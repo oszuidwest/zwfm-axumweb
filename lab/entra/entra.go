@@ -17,9 +17,8 @@ import (
 
 // The application that Entra knows.
 const (
-	Tenant       = "00000000-0000-0000-0000-000000000001"
-	ClientID     = "00000000-0000-0000-0000-000000000002"
-	ClientSecret = "secret-of-the-lab"
+	Tenant   = "00000000-0000-0000-0000-000000000001"
+	ClientID = "00000000-0000-0000-0000-000000000002"
 )
 
 // Person is somebody with an account.
@@ -87,7 +86,8 @@ func (e *Entra) token(w http.ResponseWriter, r *http.Request) {
 	g, ok := e.codes[code]
 	delete(e.codes, code) // a code works once
 	challenge := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
-	if !ok || r.PostFormValue("client_id") != ClientID || r.PostFormValue("client_secret") != ClientSecret ||
+	// Like the real one, it refuses a secret from an application on this platform.
+	if !ok || r.PostFormValue("client_id") != ClientID || r.PostForm.Has("client_secret") ||
 		r.PostFormValue("grant_type") != "authorization_code" || r.PostFormValue("redirect_uri") != g.question.Get("redirect_uri") ||
 		base64.RawURLEncoding.EncodeToString(challenge[:]) != g.question.Get("code_challenge") {
 		w.WriteHeader(http.StatusBadRequest)

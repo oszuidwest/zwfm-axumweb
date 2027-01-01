@@ -64,7 +64,7 @@ func loadConfig(env func(string) string) (config, error) {
 		return value
 	}
 	id := func(name string) string { return strings.ToLower(need(name)) } // as Microsoft writes them
-	cfg.login = access.Config{Tenant: id("AXUMWEB_TENANT_ID"), ClientID: id("AXUMWEB_CLIENT_ID"), ClientSecret: need("AXUMWEB_CLIENT_SECRET")}
+	cfg.login = access.Config{Tenant: id("AXUMWEB_TENANT_ID"), ClientID: id("AXUMWEB_CLIENT_ID")}
 	cfg.admin = id("AXUMWEB_ADMIN")
 	if len(missing) > 0 {
 		return cfg, fmt.Errorf("set %s, or start with -demo", strings.Join(missing, ", "))

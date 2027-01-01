@@ -404,7 +404,6 @@ func TestLoadConfig(t *testing.T) {
 		{"complete", "", "", ""},
 		{"tenant in capitals", "AXUMWEB_TENANT_ID", "ABCDEF00-0000-0000-0000-000000000001", ""},
 		{"no first manager", "AXUMWEB_ADMIN", "", "set AXUMWEB_ADMIN"},
-		{"no secret", "AXUMWEB_CLIENT_SECRET", "", "set AXUMWEB_CLIENT_SECRET"},
 		{"every Microsoft account", "AXUMWEB_TENANT_ID", "common", "AXUMWEB_TENANT_ID"},
 		{"key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", 32), ""},
 		{"short key for the state", "AXUMWEB_STATE_KEY", strings.Repeat("x", 31), "AXUMWEB_STATE_KEY"},
@@ -414,7 +413,7 @@ func TestLoadConfig(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			env := map[string]string{
-				"AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id", "AXUMWEB_CLIENT_SECRET": "x", "AXUMWEB_ADMIN": entra.Tenant,
+				"AXUMWEB_TENANT_ID": entra.Tenant, "AXUMWEB_CLIENT_ID": "id", "AXUMWEB_ADMIN": entra.Tenant,
 			}
 			env[tt.change] = tt.value
 			cfg, err := loadConfig(func(name string) string { return env[name] })
