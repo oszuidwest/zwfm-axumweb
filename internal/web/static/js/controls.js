@@ -6,7 +6,8 @@ Axum.Controls = class {
   static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
   static SEND_MS = 50;           // a fader sends at most 20 times per second
   static TOUCH_MS = 1000;        // how long the name of somebody else stays
-  static SWIPE_MS = 300;         // a finger that is on a button for this long does not swipe
+  static SWIPE_MS = 300;         // a finger that stays on a button for this long does not swipe
+  static SWIPE_PX = 8;           // and one that moves this far does
   static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
 
   /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, refused() reports a refused touch */
@@ -21,6 +22,8 @@ Axum.Controls = class {
     window.addEventListener("pagehide", all);
     document.addEventListener("visibilitychange", () => { if (document.hidden) all(); });
     document.addEventListener("freeze", all);
+    /* The browser takes all fingers away when one of them scrolls. That must not release a held button. */
+    document.addEventListener("touchmove", event => { if (document.querySelector(".panel .down")) event.preventDefault(); }, { passive: false });
   }
 
   /* Shows on el when somebody else uses one of these objects, see touch. */
@@ -59,30 +62,35 @@ Axum.Controls = class {
       if (!event.repeat) begin();
       return true;
     };
-    let pointer = null, press = null, refused = false;
+    let pointer = null, from = null, refused = false;   // from: where a finger came down that can still become a swipe
     const free = () => { pointer = null; this.release(id); };
-    /* A swipe over the panels must not press the button it starts on. So a finger presses when it stays or lets go.
-       If the browser scrolls first, it cancels the pointer. */
-    const pressLater = () => {
+    const start = event => { this.release(id); return begin(event); };
+    /* If the console does not fit, a finger can also swipe, and that must not operate anything. So a button waits until the
+       finger stays or lets go, and a fader until it moves up or down. */
+    const wait = event => {
       let timer = 0;
-      if (!this.hold(id, () => { clearTimeout(timer); press = null; })) return false;
-      press = () => { this.release(id); begin(); };
-      timer = setTimeout(press, Axum.Controls.SWIPE_MS);
+      if (!this.hold(id, () => { clearTimeout(timer); from = null; })) return false;
+      from = event;
+      if (!move) timer = setTimeout(start, Axum.Controls.SWIPE_MS);
       return true;
     };
     el.addEventListener("pointerdown", event => {
       refused = !this.mayOperate();
       if (refused || event.button !== 0 || event.ctrlKey || pointer !== null) return;
-      const canSwipe = !move && event.pointerType === "touch" && document.body.classList.contains("scrolls");
-      if (!(canSwipe ? pressLater() : begin(event))) return;
+      const canSwipe = event.pointerType === "touch" && document.body.classList.contains("scrolls");
+      if (!(canSwipe ? wait(event) : begin(event))) return;
       pointer = event.pointerId;
       try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }
     });
     el.addEventListener("click", () => { if (refused) this.refused(); });   // and not on pointerdown: that can be a swipe
-    if (move) el.addEventListener("pointermove", event => { if (event.pointerId === pointer && this.holds.has(id)) move(event); });
-    /* Once pressed, a finger that drifts must not scroll: that would release the button. */
-    else el.addEventListener("touchmove", event => { if (pointer !== null && !press) event.preventDefault(); }, { passive: false });
-    el.addEventListener("pointerup", event => { if (event.pointerId === pointer) press?.(); });   // a short tap
+    el.addEventListener("pointermove", event => {
+      if (event.pointerId !== pointer || !this.holds.has(id)) return;
+      if (!from) return move?.(event);
+      const x = Math.abs(event.clientX - from.clientX), y = Math.abs(event.clientY - from.clientY);
+      if (Math.max(x, y) < Axum.Controls.SWIPE_PX) return;
+      if (move && y > x) start(event); else this.release(id);
+    });
+    el.addEventListener("pointerup", event => { if (event.pointerId === pointer && from && !move) start(); });   // a short tap
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
       el.addEventListener(type, event => { if (event.pointerId === pointer) free(); });
     }

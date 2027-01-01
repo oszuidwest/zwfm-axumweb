@@ -293,8 +293,8 @@ const parts = {
     await swipe(ON, -150);
     check("operating, from a button: scrolls and presses nothing", await left() > 100 && !(await p.sent()).length, [await left(), await p.sent()]);
     await back(); const before = await p.fader(3);
-    await swipe(FADER, -150);
-    check("operating, from a fader: scrolls and does not move it", await left() > 100 && await p.fader(3) === before, [await left(), before, await p.fader(3)]);
+    await swipe(FADER, -150, -12);
+    check("operating, from a fader and not quite level: scrolls and does not touch it", await left() > 100 && !(await p.sent()).length && await p.fader(3) === before, [await left(), await p.sent(), before, await p.fader(3)]);
     await back(); await swipe(FADER, 0, -60);
     check("operating: a fader still moves up", await p.fader(3) > before && await left() === 0, [before, await p.fader(3)]);
     await p.clear(); await p.touchscreen.tap(...await p.at(COUGH));
@@ -305,6 +305,16 @@ const parts = {
     for (let i = 1; i <= 6; i++) await touch("touchMove", [[x + 8 * i, y]]);
     await p.waitForTimeout(40);
     check("a held button stays pressed when the finger drifts", same(await p.sent(), [[1, 1060, 1]]) && await left() === 0, [await p.sent(), await left()]);
+    const [x2, y2] = await p.at(ON);
+    await touch("touchStart", [[x, y], [x2, y2]]);
+    for (let i = 1; i <= 6; i++) await touch("touchMove", [[x, y], [x2 - 15 * i, y2]]);
+    await p.waitForTimeout(40);
+    check("and when another finger swipes", same(await p.sent(), [[1, 1060, 1]]), await p.sent());
+    await touch("touchEnd", []); await p.waitForTimeout(40);
+    check("the finger lets go: released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
+    await p.clear(); await touch("touchStart", [[x, y]]); await p.waitForTimeout(200);
+    await touch("touchMove", [[x + 9, y]]); await p.waitForTimeout(300);
+    check("a finger that moves before the press: nothing is pressed", !(await p.sent()).length, await p.sent());
     await touch("touchEnd", []);
     await p.clear();
     await touch("touchStart", [await p.at(COUGH)]);
@@ -315,13 +325,11 @@ const parts = {
     await p.keyboard.up("Space"); await touch("touchEnd", []);
     await p.waitForTimeout(40);
     check("a key and a finger on the same button: pressed and released once", same(await p.sent(), [[1, 1060, 1], [1, 1060, 0]]), await p.sent());
-    await p.context().close();
 
-    const q = await open("?demo&faders=2", { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true });
-    await q.operate(); await q.clear();
-    const low = await q.context().newCDPSession(q), [onX, onY] = await q.at(COUGH);
-    await low.send("Input.synthesizeScrollGesture", { x: onX, y: onY, xDistance: 0, yDistance: -150, gestureSourceType: "touch", speed: 900 });
-    check("a small console on a low screen: a swipe down the page presses nothing", await q.evaluate(() => scrollY) > 100 && !(await q.sent()).length, [await q.evaluate(() => scrollY), await q.sent()]);
+    await p.setViewportSize({ width: 844, height: 390 });
+    await p.goto(program.address + "?demo&faders=2"); await p.waitForTimeout(800); await p.operate(); await p.clear();
+    await swipe(COUGH, 0, -150);
+    check("a small console on a low screen: a swipe down the page presses nothing", await p.evaluate(() => scrollY) > 100 && !(await p.sent()).length, [await p.evaluate(() => scrollY), await p.sent()]);
   },
 
   async "WebSocket"(check) {

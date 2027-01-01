@@ -140,7 +140,6 @@
       return root;
     }));
     layout();
-    render();
   }
 
   /* ---------- Size of the panels ---------- */
@@ -153,8 +152,9 @@
     const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
     const byWidth = (document.documentElement.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
     const byHeight = (window.innerHeight - $("bar").offsetHeight - 2 * EDGE) / HEIGHT;
-    document.body.classList.toggle("scrolls", Math.min(byWidth, byHeight) < SMALL);
-    $("panels").style.setProperty("--scale", Math.max(SMALL, byWidth < SMALL ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
+    const fit = Math.min(byWidth, byHeight);
+    const scrolls = document.body.classList.toggle("scrolls", fit < SMALL);
+    $("panels").style.setProperty("--scale", (scrolls ? Math.max(SMALL, byHeight) : fit).toFixed(4));
   }
   window.addEventListener("resize", layout);
 
