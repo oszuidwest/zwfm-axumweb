@@ -4,7 +4,6 @@ package rack
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"net"
 	"slices"
@@ -74,7 +73,6 @@ func (c *panelClient) handle(m mambanet.Message) {
 		return
 	}
 	answer := mambanet.ObjectMessage{Number: o.Number, Action: o.Action + 1}
-	i := int(o.Number) - 1024
 	switch {
 	case o.Action == setActuator:
 		answer.Action, answer.Value = actuatorAnswer, o.Value
@@ -86,11 +84,6 @@ func (c *panelClient) handle(m mambanet.Message) {
 		answer.Value = mambanet.UintValue(uint32(len(c.objects)), 2)
 	case o.Action == getSensor && o.Number == 15:
 		answer.Value = mambanet.Value{Type: mambanet.Octets, Data: make([]byte, 6)}
-	case o.Action == getSensor:
-		answer.Value = mambanet.StateValue(0, 1)
-		if c.objects[i].Sensor.Type == mambanet.Uint {
-			answer.Value = mambanet.UintValue(900, 2)
-		}
 	case o.Action == getInfo:
 		answer.Value = mambanet.Value{Type: mambanet.Info, Data: make([]byte, 37)} // the shortest one
 	}
@@ -177,7 +170,7 @@ func (c *panelClient) last(number uint16) []byte {
 
 func startRack(t *testing.T, o Options) *Rack {
 	t.Helper()
-	r, err := Start(t.Context(), o)
+	r, err := Start(o)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +201,10 @@ func eventually(t *testing.T, what string, ok func() bool) {
 }
 
 func ready(r *Rack, address uint32) bool {
-	return slices.ContainsFunc(r.Nodes(), func(n Node) bool { return n.Address == address && n.Ready })
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := r.node(address)
+	return n != nil && n.ready
 }
 
 // online connects a panel and waits until the console has loaded it.
@@ -421,13 +417,6 @@ func TestMonitorPanel(t *testing.T) {
 	noErrors(t, r)
 }
 
-func TestKnobsTakenOverWithoutHardware(t *testing.T) {
-	r := startRack(t, Options{NoHardware: true})
-	c := newPanel(t, 1002, 201)
-	online(t, r, c)
-	eventually(t, "position 900 from the panel", func() bool { m := r.Monitor(); return m.Knob(1) > 880 && m.Knob(4) > 880 })
-}
-
 func TestRejected(t *testing.T) {
 	fader := func(v uint32) mambanet.Value { return mambanet.UintValue(v, 2) }
 	tests := []struct {
@@ -560,17 +549,7 @@ func TestTimeoutDropAndRestart(t *testing.T) {
 	r := startRack(t, Options{NodeTimeout: 700 * time.Millisecond, RequestHold: 50 * time.Millisecond})
 	c := newPanel(t, 1000, 101)
 	online(t, r, c)
-	// An answer that is still on its way would make the client known again.
-	eventually(t, "end of the start-up", func() bool {
-		list, _ := c.objectMessages(learner, getInfo)
-		return len(list) >= 120
-	})
-	time.Sleep(100 * time.Millisecond)
-	r.DropConnections()
-	if r.Clients() != 0 || len(r.Nodes()) != 1 {
-		t.Fatalf("%d clients and %d nodes after a drop, want 0 and 1", r.Clients(), len(r.Nodes()))
-	}
-	eventually(t, "timeout", func() bool { return len(r.Nodes()) == 0 })
+	eventually(t, "timeout", func() bool { return r.Clients() == 0 && !ready(r, 0x20) })
 
 	addr := r.Addr()
 	if err := r.Restart(50 * time.Millisecond); err != nil {
@@ -585,24 +564,10 @@ func TestTimeoutDropAndRestart(t *testing.T) {
 	}
 }
 
-func TestDemoAndContext(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	r, err := Start(ctx, Options{Demo: true})
-	if err != nil {
-		t.Fatal(err)
-	}
+func TestDemo(t *testing.T) {
+	r := startRack(t, Options{Demo: true})
 	fader, level := r.Module(11).Fader(), r.Module(1).Meter
 	eventually(t, "movement", func() bool { return r.Module(11).Fader() != fader && r.Module(1).Meter != level })
-	cancel()
-	eventually(t, "end", func() bool {
-		l, err := net.ListenPacket("udp", r.Addr())
-		if err == nil {
-			l.Close()
-		}
-		return err == nil
-	})
-	r.Close() // may be called after the context ended
 }
 
 func TestEchoIsNeverHigher(t *testing.T) {
@@ -639,14 +604,16 @@ func TestTopOfFader(t *testing.T) {
 			}
 			c := newPanel(t, 1000, 101)
 			online(t, r, c)
-			r.ChangeMonitor(func(m *Monitor) { m.Mode = modeLevel })
+			r.mu.Lock()
+			r.monitor.Mode, r.modeSince = modeLevel, time.Now()
+			r.mu.Unlock()
 			// Not the position itself: the start position is also 0.
 			c.sensor(1104, mambanet.UintValue(500, 2))
 			c.sensor(1104, mambanet.UintValue(tt.position, 2))
 			eventually(t, "level "+tt.want, func() bool { return string(c.last(1028)) == tt.want })
 		})
 	}
-	if _, err := Start(t.Context(), Options{Top: 5}); err == nil {
+	if _, err := Start(Options{Top: 5}); err == nil {
 		t.Error("a top of 5 dB was accepted")
 	}
 }

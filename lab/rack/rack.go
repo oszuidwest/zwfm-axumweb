@@ -6,7 +6,6 @@
 package rack
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -29,35 +28,17 @@ type Options struct {
 	Panels      []discover.Panel // default Panels(4, true, true); install fills in what is missing
 	Demo        bool             // levels, faders, on/off and a name change by themselves
 	Top         int              // level at the top of the faders in dB: 0 or 10
-	NoHardware  bool             // hardware panels are off: the console asks for knob positions
 	NodeTimeout time.Duration    // a silent node counts as gone after this, default 110 s
 	RequestHold time.Duration    // repeated address requests are ignored this long, default 5 s
 	RepeatEvery time.Duration    // unconfirmed messages are repeated this often, default 1 s
-	Log         func(Event)      // called for every event; must not call the Rack
-}
-
-// Event is something that happened. Error is set for everything the real console rejects or
-// loses, and for values that are out of range.
-type Event struct {
-	Time  time.Time
-	Error bool
-	Text  string
-}
-
-// Node is a node with a valid address. Ready means that the engine accepted its objects and
-// has sent it the current state.
-type Node struct {
-	mambanet.Identity
-	Address uint32
-	Ready   bool
+	Log         func(string)     // called for every event; must not call the Rack
 }
 
 // Rack is a running fake console. All methods can be used from any goroutine.
 type Rack struct {
-	opt     Options
-	quit    chan struct{}
-	unwatch func() bool // stops watching the context
-	wg      sync.WaitGroup
+	opt  Options
+	quit chan struct{}
+	wg   sync.WaitGroup
 
 	mu       sync.Mutex
 	socket   *net.UDPConn
@@ -82,8 +63,8 @@ type Rack struct {
 	demoStep    int
 }
 
-// Start returns as soon as the console listens. It stops when ctx ends or Close is called.
-func Start(ctx context.Context, o Options) (*Rack, error) {
+// Start returns as soon as the console listens.
+func Start(o Options) (*Rack, error) {
 	setDefault := func(d *time.Duration, v time.Duration) {
 		if *d == 0 {
 			*d = v
@@ -109,7 +90,6 @@ func Start(ctx context.Context, o Options) (*Rack, error) {
 	}
 	r.powerOn(socket)
 	r.wg.Go(r.run)
-	r.unwatch = context.AfterFunc(ctx, r.stop)
 	return r, nil
 }
 
@@ -221,18 +201,13 @@ func (r *Rack) Panels() []discover.Panel {
 
 // Close stops the console and waits until everything has ended.
 func (r *Rack) Close() {
-	r.unwatch()
-	r.stop()
-	r.wg.Wait()
-}
-
-func (r *Rack) stop() {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if !r.stopped() {
 		close(r.quit)
 		_ = r.socket.Close()
 	}
+	r.mu.Unlock()
+	r.wg.Wait()
 }
 
 func (r *Rack) stopped() bool {
@@ -286,15 +261,6 @@ func (r *Rack) CutNetwork(cut bool) {
 	r.cut = cut
 }
 
-// DropConnections forgets all clients, as after a restart of only the gateway. The engine keeps
-// all nodes until their time is up. A client gets messages again after its next message.
-func (r *Rack) DropConnections() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.places = nil
-	clear(r.clients)
-}
-
 // Clients is the number of clients the gateway remembers.
 func (r *Rack) Clients() int {
 	r.mu.Lock()
@@ -306,17 +272,6 @@ func (r *Rack) Clients() int {
 		}
 	}
 	return n
-}
-
-// Nodes returns the valid nodes, in the order in which they came online.
-func (r *Rack) Nodes() []Node {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var list []Node
-	for _, n := range r.nodes {
-		list = append(list, Node{n.id, n.address, n.ready})
-	}
-	return list
 }
 
 // Errors returns everything that went wrong so far, at most the first 1000.
@@ -348,26 +303,15 @@ func (r *Rack) Change(module int, f func(*Module)) {
 	r.push()
 }
 
-// ChangeMonitor changes the monitor section and sends what is different.
-func (r *Rack) ChangeMonitor(f func(*Monitor)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	mode := r.monitor.Mode
-	f(&r.monitor)
-	if r.monitor.Mode != mode {
-		r.modeSince = time.Now() // a control mode ends by itself after 10 seconds
-	}
-	r.push()
-}
-
-// event must be called with the lock held.
+// event reports what happened. isError is for everything the real console rejects or loses,
+// and for values that are out of range. It must be called with the lock held.
 func (r *Rack) event(isError bool, format string, args ...any) {
-	e := Event{time.Now(), isError, fmt.Sprintf(format, args...)}
+	text := fmt.Sprintf(format, args...)
 	if isError && len(r.errors) < 1000 {
-		r.errors = append(r.errors, e.Text)
+		r.errors = append(r.errors, text)
 	}
 	if r.opt.Log != nil {
-		r.opt.Log(e)
+		r.opt.Log(text)
 	}
 }
 

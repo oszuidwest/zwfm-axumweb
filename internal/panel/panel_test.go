@@ -116,3 +116,9 @@ func TestHidden(t *testing.T) {
 		}
 	}
 }
+
+func TestButtonOutsideTheTable(t *testing.T) {
+	if Button("fader", 1023) || Button("fader", 1144) || Button("", 1024) {
+		t.Error("an object that does not exist is a button")
+	}
+}

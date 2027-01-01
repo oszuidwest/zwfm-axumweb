@@ -82,7 +82,7 @@ type node struct {
 	count    int
 	objects  []mambanet.Object // the console's table
 	rejected bool
-	ready    bool
+	ready    bool                 // the engine accepted its objects and has sent it the current state
 	learned  int                  // the learner has asked for this many objects
 	sent     map[uint16]string    // last value per object
 	changed  map[uint16]time.Time // last operation per object
@@ -342,14 +342,6 @@ func (r *Rack) load(n *node) {
 		}
 	}
 	r.push()
-	if r.opt.NoHardware {
-		for i, o := range n.objects {
-			number := uint16(1024 + i)
-			if n.rec.functions[number].kind != none && o.Sensor.Type != mambanet.NoData {
-				r.send(engine, n.address, mambanet.ObjectMessage{Number: number, Action: getSensor}, true)
-			}
-		}
-	}
 }
 
 // learn asks for the next object. A real console only does this for a panel it has never seen.
@@ -467,11 +459,6 @@ func (r *Rack) sensorAnswer(s *station, n *node, o mambanet.ObjectMessage) {
 	case o.Number == 13:
 		v, _ := o.Value.Number()
 		n.count = int(v)
-	case o.Number >= 1024:
-		// Without hardware the engine takes over the position of the volume knobs.
-		if f := n.rec.functions[o.Number]; r.checkSensor(n, o) && f.kind == volume {
-			r.operate(n, o)
-		}
 	}
 }
 

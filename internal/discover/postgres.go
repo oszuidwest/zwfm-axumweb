@@ -11,11 +11,8 @@ import (
 	"strings"
 )
 
-// maxMessage limits one message from the server. Real ones are far smaller, so a
-// longer one means that something else than PostgreSQL is answering.
-const maxMessage = 1 << 20
-
-// maxSession limits all messages of one session together. A large console needs far less.
+// maxSession limits all messages of one session together. A large console needs far less, so
+// a message that is longer means that something else than PostgreSQL is answering.
 const maxSession = 16 << 20
 
 var errProtocol = errors.New("the answer is not from a PostgreSQL server")
@@ -78,7 +75,7 @@ func (c *client) result() ([][]string, error) {
 			return nil, err
 		}
 		size := binary.BigEndian.Uint32(head[1:])
-		if size < 4 || size > maxMessage {
+		if size < 4 || size > maxSession {
 			return nil, errProtocol
 		}
 		body := make([]byte, size-4)

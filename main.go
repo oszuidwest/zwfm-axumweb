@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -26,6 +25,7 @@ import (
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
 	"github.com/oszuidwest/zwfm-axumweb/internal/discover"
 	"github.com/oszuidwest/zwfm-axumweb/internal/web"
+	"github.com/oszuidwest/zwfm-axumweb/lab/rack"
 )
 
 const (
@@ -102,17 +102,6 @@ func merge(known, list []discover.Panel) (all []discover.Panel, changed bool) {
 	return all, changed
 }
 
-// start connects with the console. stop waits until the connection is closed.
-func start(console *bridge.Bridge) (stop func()) {
-	ctx, cancel := context.WithCancel(context.Background())
-	var running sync.WaitGroup
-	running.Go(func() { console.Run(ctx) })
-	return func() {
-		cancel()
-		running.Wait()
-	}
-}
-
 // follow reads the panels again and again until ctx ends, and connects anew when
 // they changed. Not without a change: every new connection makes the console write
 // to its database. It returns how to close the last connection, or nil.
@@ -134,19 +123,17 @@ func follow(ctx context.Context, cfg config, address string, read readPanels, se
 		if err == nil && stop == nil && !slices.ContainsFunc(all, func(p discover.Panel) bool { return p.Configured }) {
 			problem, err = "no-panels", errors.New("no software panel has functions assigned")
 		} else if err == nil && changed && (console == nil || !console.Pending()) {
-			var next *bridge.Bridge
-			if next, err = bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: all}, log); err == nil {
-				// Nobody can operate next before it is connected, so also not halfway.
-				server.Use(next)
-				if stop != nil {
-					log.Info("the panels on the console changed, connecting again")
-					stop() // first, because the local UDP port is always the same
-					if ctx.Err() != nil {
-						return nil
-					}
+			next := bridge.New(bridge.Config{Address: address, LocalPort: cfg.localPort, Panels: all}, log)
+			// Nobody can operate next before it is connected, so also not halfway.
+			server.Use(next)
+			if stop != nil {
+				log.Info("the panels on the console changed, connecting again")
+				stop() // first, because the local UDP port is always the same
+				if ctx.Err() != nil {
+					return nil
 				}
-				known, console, stop = all, next, start(next)
 			}
+			known, console, stop = all, next, next.Start()
 		}
 		if err == nil {
 			logged = ""
@@ -240,13 +227,14 @@ func run(ctx context.Context, demo bool, log *slog.Logger) error {
 	cfg := config{listen: cmp.Or(os.Getenv("AXUMWEB_LISTEN"), defaultListen), state: os.Getenv("AXUMWEB_STATE_KEY"), refreshEvery: refreshEvery}
 	read := readPanels(discover.Read)
 	if demo {
-		fake, demoPanels, err := startDemo()
+		fake, err := rack.Start(rack.Options{Demo: true})
 		if err != nil {
 			return err
 		}
 		defer fake.Close()
 		// The demo never looks at the setting, so it cannot contact a real console.
-		gate, console, read = access.NewDemo(), fake.Addr, demoPanels
+		gate, console = access.NewDemo(), fake.Addr
+		read = func(context.Context, string) ([]discover.Panel, error) { return fake.Panels(), nil }
 	} else {
 		var err error
 		if cfg, err = loadConfig(os.Getenv); err != nil {

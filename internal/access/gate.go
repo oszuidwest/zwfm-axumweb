@@ -178,14 +178,12 @@ func (g *Gate) Logout(w http.ResponseWriter, r *http.Request) {
 // the application, so that list decides under which names people can log in.
 func redirectURI(r *http.Request) string { return scheme(r) + "://" + r.Host + "/login/callback" }
 
-// attempt is one login under way. It is in a cookie, so only the browser that began can finish.
-type attempt struct{ state, nonce, verifier string }
-
-// Start sends the browser to Microsoft.
+// Start sends the browser to Microsoft. The login under way is in a cookie, so only the
+// browser that began can finish.
 func (g *Gate) Start(w http.ResponseWriter, r *http.Request) {
-	a := attempt{rand.Text(), rand.Text(), rand.Text() + rand.Text()}
-	setCookie(w, r, "login", a.state+"."+a.nonce+"."+a.verifier, loginTime)
-	challenge := sha256.Sum256([]byte(a.verifier))
+	state, nonce, verifier := rand.Text(), rand.Text(), rand.Text()+rand.Text()
+	setCookie(w, r, "login", state+"."+nonce+"."+verifier, loginTime)
+	challenge := sha256.Sum256([]byte(verifier))
 	http.Redirect(w, r, g.endpoint("authorize")+"?"+url.Values{
 		"client_id":             {g.cfg.ClientID},
 		"response_type":         {"code"},
@@ -193,8 +191,8 @@ func (g *Gate) Start(w http.ResponseWriter, r *http.Request) {
 		"redirect_uri":          {redirectURI(r)},
 		"scope":                 {"openid profile"},
 		"prompt":                {"select_account"}, // a computer in a studio is shared
-		"state":                 {a.state},
-		"nonce":                 {a.nonce},
+		"state":                 {state},
+		"nonce":                 {nonce},
 		"code_challenge":        {base64.RawURLEncoding.EncodeToString(challenge[:])},
 		"code_challenge_method": {"S256"},
 	}.Encode(), http.StatusSeeOther)
@@ -219,7 +217,6 @@ func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
 	if len(parts) != 3 || !same(parts[0], q.Get("state")) {
 		return "expired"
 	}
-	a := attempt{parts[0], parts[1], parts[2]}
 	switch reason := q.Get("error"); {
 	case reason == "access_denied":
 		return "denied"
@@ -227,7 +224,7 @@ func (g *Gate) Finish(w http.ResponseWriter, r *http.Request) (problem string) {
 		g.log.Error("Microsoft refused the login", "error", short(reason), "description", short(q.Get("error_description")))
 		return "failed"
 	}
-	who, err := g.exchange(r, q.Get("code"), a)
+	who, err := g.exchange(r, q.Get("code"), parts[1], parts[2])
 	if err != nil {
 		g.log.Error("login failed", "error", err)
 		return "failed"
@@ -261,13 +258,13 @@ type claims struct {
 // exchange trades the code for an ID token and checks what it says. The token comes
 // straight from Microsoft over TLS, which proves its origin in place of the signature
 // (OpenID Connect Core 3.1.3.7, point 6).
-func (g *Gate) exchange(r *http.Request, code string, a attempt) (*claims, error) {
+func (g *Gate) exchange(r *http.Request, code, nonce, verifier string) (*claims, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), exchangeLimit)
 	defer cancel()
 	form := url.Values{
 		"client_id": {g.cfg.ClientID}, "client_secret": {g.cfg.ClientSecret},
 		"grant_type": {"authorization_code"}, "code": {code},
-		"redirect_uri": {redirectURI(r)}, "code_verifier": {a.verifier},
+		"redirect_uri": {redirectURI(r)}, "code_verifier": {verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint("token"), strings.NewReader(form.Encode()))
 	if err != nil {
@@ -290,7 +287,7 @@ func (g *Gate) exchange(r *http.Request, code string, a attempt) (*claims, error
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("answer from Microsoft with status %d: %s: %s", res.StatusCode, short(answer.Error), short(answer.Description))
 	}
-	return g.read(answer.IDToken, a.nonce)
+	return g.read(answer.IDToken, nonce)
 }
 
 func (g *Gate) read(token, nonce string) (*claims, error) {

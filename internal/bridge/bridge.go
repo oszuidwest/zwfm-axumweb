@@ -3,7 +3,6 @@
 package bridge
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -72,13 +71,6 @@ type Config struct {
 
 // parentIdentity is the node the website of the console shows the panels under.
 var parentIdentity = mambanet.Identity{Manufacturer: 1, Product: 1001, Unique: 1}
-
-func newParent() *mambanet.Node {
-	return &mambanet.Node{
-		Identity: parentIdentity, Parent: parentIdentity,
-		Name: "Surface software", Description: "AXUM Surface software",
-	}
-}
 
 // node is one panel on the connection.
 type node struct {
@@ -158,22 +150,22 @@ type Bridge struct {
 
 var _ Surface = (*Bridge)(nil)
 
-// New makes the bridge; nothing is sent before Run. The panels get the numbers 1, 2
+// New makes the bridge; nothing is sent before Start. The panels get the numbers 1, 2
 // and so on in the order of config.Panels.
 //
 // A panel that is not configured is in Panels but never announced, because the
 // console stores every node it hears and has nothing to tell to this one. A panel
 // this program has no object table for is left out, and its number stays unused.
-func New(config Config, logger *slog.Logger) (*Bridge, error) {
+func New(config Config, logger *slog.Logger) *Bridge {
 	b := &Bridge{
 		address: config.Address, localPort: config.LocalPort, log: logger, wake: make(chan struct{}, 1),
-		retryFirst:  time.Second,
-		limits:      limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
-		parent:      newParent(),
+		retryFirst: time.Second,
+		limits:     limits{quiet: 4 * time.Second, engine: 10 * time.Second, others: 65 * time.Second, address: 15 * time.Second, load: 2 * time.Second, release: 10 * time.Second, program: 110 * time.Second},
+		parent: &mambanet.Node{
+			Identity: parentIdentity, Parent: parentIdentity,
+			Name: "Surface software", Description: "AXUM Surface software",
+		},
 		subscribers: map[*func(State, []Update)]bool{},
-	}
-	if config.Address == "" {
-		return nil, errors.New("console address is missing")
 	}
 	for i, p := range config.Panels {
 		kind, ok := panel.Lookup(p.Kind, p.Firmware)
@@ -187,12 +179,6 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 			logger.Info("panel is not set up on the console", "panel", i+1, "title", p.Title)
 			continue
 		}
-		if p.Unique == 0 {
-			return nil, fmt.Errorf("panel %d (%s) has no unique id", i+1, p.Title)
-		}
-		if slices.ContainsFunc(b.nodes, func(o *node) bool { return o.Identity == n.Identity }) {
-			return nil, fmt.Errorf("panel %d (%s) is in the list twice", i+1, p.Title)
-		}
 		n.OnActuator = func(number uint16, v mambanet.Value) { b.actuator(n, number, v) }
 		b.nodes = append(b.nodes, n)
 	}
@@ -200,7 +186,7 @@ func New(config Config, logger *slog.Logger) (*Bridge, error) {
 		logger.Error("no panel is set up on the console, so there is nothing to connect for")
 		b.state.Problem = problemNoPanels
 	}
-	return b, nil
+	return b
 }
 
 func newNode(number int, p discover.Panel, kind panel.Kind) *node {
@@ -236,9 +222,20 @@ func (b *Bridge) Subscribe(f func(State, []Update)) (cancel func()) {
 	}
 }
 
-// Run keeps the connection open until ctx ends, and then releases the pressed buttons.
-// Without a configured panel it does not connect at all.
-func (b *Bridge) Run(ctx context.Context) {
+// Start connects with the console and keeps the connection open. stop releases the pressed
+// buttons and waits until the connection is closed.
+func (b *Bridge) Start() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	var running sync.WaitGroup
+	running.Go(func() { b.run(ctx) })
+	return func() {
+		cancel()
+		running.Wait()
+	}
+}
+
+// run connects again and again until ctx ends. Without a configured panel it does not connect at all.
+func (b *Bridge) run(ctx context.Context) {
 	if len(b.nodes) == 0 {
 		<-ctx.Done()
 		return
@@ -565,9 +562,8 @@ func (b *Bridge) actuator(n *node, number uint16, v mambanet.Value) {
 func decode(v mambanet.Value) (any, error) {
 	switch v.Type {
 	case mambanet.Octets:
-		line, _, _ := bytes.Cut(v.Data, []byte{0})
 		var s strings.Builder
-		for _, c := range line {
+		for _, c := range []byte(v.Text()) {
 			s.WriteRune(rune(c)) // Latin-1
 		}
 		return strings.TrimSpace(s.String()), nil

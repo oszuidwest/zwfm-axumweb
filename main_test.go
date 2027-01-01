@@ -112,7 +112,7 @@ func talkback(t *testing.T, console *rack.Rack, want bool) {
 // talkback button of module 1. The program stops while it is held again.
 func TestFromNoConsoleToPoliteStop(t *testing.T) {
 	t.Parallel()
-	console, err := rack.Start(context.Background(), rack.Options{
+	console, err := rack.Start(rack.Options{
 		Addr: fmt.Sprintf("127.0.0.1:%d", ownPort(2)), Panels: rack.Panels(1, false, false), RequestHold: time.Millisecond,
 	})
 	if err != nil {
@@ -246,7 +246,7 @@ func (b *browser) valueOf(panel float64) {
 
 func TestPanelsAreNeverFinal(t *testing.T) {
 	t.Parallel()
-	console, err := rack.Start(context.Background(), rack.Options{Panels: rack.Panels(2, false, false), RequestHold: time.Millisecond})
+	console, err := rack.Start(rack.Options{Panels: rack.Panels(2, false, false), RequestHold: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestAddressChanges(t *testing.T) {
 	t.Parallel()
 	var consoles []*rack.Rack
 	for range 2 {
-		console, err := rack.Start(context.Background(), rack.Options{Panels: rack.Panels(1, false, false), RequestHold: time.Millisecond})
+		console, err := rack.Start(rack.Options{Panels: rack.Panels(1, false, false), RequestHold: time.Millisecond})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -358,7 +358,7 @@ func TestAddressChanges(t *testing.T) {
 func TestStateOfTheConsole(t *testing.T) {
 	t.Parallel()
 	panels := append(rack.Panels(1, false, true), discover.Panel{Kind: "fader", Unique: 150}) // the last one is not set up
-	console, err := rack.Start(context.Background(), rack.Options{Panels: panels, RequestHold: time.Millisecond})
+	console, err := rack.Start(rack.Options{Panels: panels, RequestHold: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -3,7 +3,6 @@
 package bridge
 
 import (
-	"context"
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
@@ -23,10 +22,10 @@ type events struct {
 	list []string
 }
 
-func (e *events) add(event rack.Event) {
+func (e *events) add(event string) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.list = append(e.list, event.Text)
+	e.list = append(e.list, event)
 }
 
 // with returns the events that contain a text.
@@ -41,7 +40,7 @@ func startRack(t *testing.T, options rack.Options) (*rack.Rack, *events) {
 	seen := &events{}
 	options.Log = seen.add
 	options.Panels = rack.Panels(2, true, true)
-	r, err := rack.Start(context.Background(), options)
+	r, err := rack.Start(options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +54,7 @@ func runOn(t *testing.T, r *rack.Rack, config Config, engine time.Duration) *ses
 	config.Address = r.Addr()
 	config.Panels = r.Panels()
 	log := &logBuffer{}
-	b, err := New(config, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(config, slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	b.retryFirst = 20 * time.Millisecond
 	b.limits.engine = engine
 	b.limits.quiet = min(b.limits.quiet, engine/2)

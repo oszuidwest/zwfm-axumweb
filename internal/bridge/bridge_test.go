@@ -179,7 +179,7 @@ func TestNoAddress(t *testing.T) {
 // counts from its first message, not from the start of the connection.
 func TestNoAddressCountsFromContact(t *testing.T) {
 	t.Parallel()
-	b := unconnected(t)
+	b := unconnected()
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	const contact = 8
@@ -205,7 +205,7 @@ func TestNoAddressCountsFromContact(t *testing.T) {
 // the last one is old when the last panel gets its address.
 func TestSilenceCountsFromAddress(t *testing.T) {
 	t.Parallel()
-	b := unconnected(t)
+	b := unconnected()
 	start := time.Now()
 	b.connected, b.contact, b.heard, b.asking, b.engine = true, true, start, start, start
 	at := func(second int) time.Time { return start.Add(time.Duration(second) * time.Second) }
@@ -232,7 +232,7 @@ func TestSilenceCountsFromAddress(t *testing.T) {
 // The address server takes an address back when another node has it.
 func TestWithdrawnAddress(t *testing.T) {
 	t.Parallel()
-	b := unconnected(t)
+	b := unconnected()
 	now := time.Now()
 	b.connected, b.heard, b.asking = true, now, now
 	for i, n := range b.nodes {
@@ -257,7 +257,7 @@ func TestWithdrawnAddress(t *testing.T) {
 // a value, also not after that sensor was operated. A value that does not fit is refused.
 func TestNoSensorValueOnRequest(t *testing.T) {
 	t.Parallel()
-	b := unconnected(t)
+	b := unconnected()
 	monitor := b.nodes[slices.IndexFunc(b.nodes, func(n *node) bool { return n.Identity == monitor1 })]
 	const knob, button = 1081, 1024
 	if _, err := monitor.operation(knob, 700); err == nil {
@@ -294,7 +294,7 @@ func TestNoSensorValueOnRequest(t *testing.T) {
 // silence of the engine.
 func TestAsksAgainWhileEngineIsSilent(t *testing.T) {
 	t.Parallel()
-	b := unconnected(t)
+	b := unconnected()
 	start := time.Now()
 	b.connected, b.heard, b.asking = true, start, start
 	b.handle(announcement(mambanet.Identity{Manufacturer: 1, Product: 13, Unique: 1}, mambanet.ServiceValid|mambanet.ServiceEngine), start)
@@ -458,7 +458,7 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			const button = 1044
-			b := unconnected(t)
+			b := unconnected()
 			start := time.Now()
 			b.connected, b.missing = true, start.Add(-time.Minute)
 			for i, n := range b.nodes {
@@ -511,7 +511,7 @@ func TestOldMessageBeforeLoading(t *testing.T) {
 func TestHeldButtonWhileOtherPanelIsAway(t *testing.T) {
 	t.Parallel()
 	const button = 1060
-	b := unconnected(t)
+	b := unconnected()
 	start := time.Now()
 	b.connected, b.missing = true, start.Add(-time.Minute)
 	for i, n := range b.nodes {
@@ -768,7 +768,7 @@ func TestSilence(t *testing.T) {
 		{"no engine, others every 30 seconds", map[int]mambanet.Message{3: other, 33: other}, 98},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			b := unconnected(t)
+			b := unconnected()
 			start := time.Now()
 			b.connected, b.heard = true, start
 			for second := range 200 {
@@ -845,10 +845,7 @@ func TestNothingSetUpOnTheConsole(t *testing.T) {
 	t.Parallel()
 	c := newConsole(t)
 	s := connect(t, c, func(b *Bridge) {
-		none, err := New(Config{Address: b.address, Panels: testPanels[2:]}, b.log)
-		if err != nil {
-			t.Fatal(err)
-		}
+		none := New(Config{Panels: testPanels[2:]}, b.log)
 		b.panels, b.nodes, b.state = none.panels, none.nodes, none.state
 	})
 	eventually(t, "the problem shows", func() bool { return s.viewer.now() == State{Problem: problemNoPanels} })
@@ -866,13 +863,10 @@ func TestNothingSetUpOnTheConsole(t *testing.T) {
 func TestNew(t *testing.T) {
 	t.Parallel()
 	logger := slog.New(slog.DiscardHandler)
-	b, err := New(Config{Address: "console:34848", Panels: append([]discover.Panel{
+	b := New(Config{Panels: append([]discover.Panel{
 		{Kind: "meter", Unique: 5, Firmware: 6, Title: "Older", Configured: true},
 		{Kind: "fader", Unique: 6, Firmware: 3, Title: "Newer", Configured: true},
 	}, testPanels...)}, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []Panel{
 		{N: 3, Kind: "fader", Title: "Modules 1-4", Configured: true, Top: 10},
 		{N: 4, Kind: "monitor", Title: "Monitor", Configured: true},
@@ -886,14 +880,5 @@ func TestNew(t *testing.T) {
 	}
 	if got := []string{b.nodes[0].Name, b.nodes[1].Name}; !slices.Equal(got, []string{"Desk left", "Monitor"}) {
 		t.Errorf("node names %q, want the one from the console, or else the title", got)
-	}
-	for name, c := range map[string]Config{
-		"no address":     {Panels: testPanels},
-		"no unique id":   {Address: "a:1", Panels: []discover.Panel{{Kind: "fader", Firmware: 2, Configured: true}}},
-		"the same twice": {Address: "a:1", Panels: []discover.Panel{testPanels[0], testPanels[0]}},
-	} {
-		if _, err := New(c, logger); err == nil {
-			t.Errorf("%s: accepted", name)
-		}
 	}
 }

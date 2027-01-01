@@ -4,7 +4,6 @@ package bridge
 
 import (
 	"bytes"
-	"context"
 	"log/slog"
 	"maps"
 	"net"
@@ -333,27 +332,19 @@ type session struct {
 	*Bridge
 	viewer *viewer
 	log    *logBuffer
-	stop   func() // ends Run and waits for it
+	stop   func() // stops the bridge and waits for it
 }
 
 // unconnected returns a bridge without a connection: the test gives it the messages and the time.
-func unconnected(t *testing.T) *Bridge {
-	t.Helper()
-	b, err := New(Config{Address: "unused", Panels: testPanels}, slog.New(slog.DiscardHandler))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+func unconnected() *Bridge {
+	return New(Config{Panels: testPanels}, slog.New(slog.DiscardHandler))
 }
 
 func connect(t *testing.T, c *console, change func(*Bridge)) *session {
 	t.Helper()
 	log := &logBuffer{}
 	logger := slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	b, err := New(Config{Address: c.address(), Panels: testPanels}, logger)
-	if err != nil {
-		t.Fatal(err)
-	}
+	b := New(Config{Address: c.address(), Panels: testPanels}, logger)
 	b.retryFirst = 20 * time.Millisecond
 	b.limits = limits{quiet: time.Hour, engine: 500 * time.Millisecond, others: 5 * time.Second, program: 300 * time.Millisecond}
 	if change != nil {
@@ -372,15 +363,9 @@ func start(t *testing.T, b *Bridge, log *logBuffer) *session {
 	})
 	s := &session{Bridge: b, viewer: &viewer{}, log: log}
 	cancelView := b.Subscribe(s.viewer.receive)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		b.Run(ctx)
-	}()
+	stop := b.Start()
 	s.stop = func() {
-		cancel()
-		<-done
+		stop()
 		cancelView()
 	}
 	t.Cleanup(s.stop)

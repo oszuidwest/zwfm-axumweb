@@ -21,7 +21,7 @@ type Panel struct {
 	Unique     uint16            // unique id, the same for hardware and software panel
 	Firmware   byte              // firmware major version, decides the object table; 0 if the console does not know it
 	Title      string            // for example "Modules 1-4"
-	Name       string            // of the software panel in the database, as it is
+	Name       string            // in the database; the console stores what a panel answers (ap/address/main.c:206-235), so it must stay the same
 	Configured bool              // the software panel has functions assigned on the console
 	Labels     map[uint16]string // button text per object
 	Top        int               // level at the top of the faders in dB: 0 or 10, the same for all panels
