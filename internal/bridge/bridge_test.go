@@ -55,7 +55,7 @@ func TestConnect(t *testing.T) {
 	if len(first) != 3 {
 		t.Errorf("announced %v, want the parent and the two panels that are set up", first)
 	}
-	for _, id := range []mambanet.Identity{parentIdentity, fader1, monitor1} {
+	for _, id := range []mambanet.Identity{{Manufacturer: 0x7FFF, Product: 0x4157, Unique: 1}, fader1, monitor1} {
 		if a, ok := first[id]; !ok || a != (mambanet.AddressMessage{Identity: id}) {
 			t.Errorf("first announcement of %v: %+v, want invalid without address", id, a)
 		}

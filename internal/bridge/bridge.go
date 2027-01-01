@@ -82,13 +82,15 @@ type PanelConfig struct {
 	Top        int  // only passed on in Panel
 }
 
-// parentIdentity is the node the website of the console shows the panels under.
-var parentIdentity = mambanet.Identity{Manufacturer: 1, Product: 1001, Unique: 1}
+// parentIdentity is the node the website of the console shows the panels under. It differs
+// from that of D&R's Windows program, to tell the two apart there. The panels themselves
+// have the numbers of D&R, because the console ties their functions to those.
+var parentIdentity = mambanet.Identity{Manufacturer: 0x7FFF, Product: 0x4157, Unique: 1}
 
 func newParent() *mambanet.Node {
 	return &mambanet.Node{
 		Identity: parentIdentity, Parent: parentIdentity,
-		Name: "Surface software", Description: "AXUM Surface software",
+		Name: "Axumweb", Description: "Axum panels in the browser",
 	}
 }
 
