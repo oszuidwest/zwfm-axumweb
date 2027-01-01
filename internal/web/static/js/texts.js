@@ -5,7 +5,6 @@ const Axum = {};
 Axum.TEXTS = {
   en: {
     pageTitle: "Axum console",
-    showPanels: "Show panels",
     connecting: "Connecting…",
     connected: "Connected",
     noConnection: "No connection since {time}",
@@ -116,7 +115,6 @@ Axum.TEXTS = {
   },
   nl: {
     pageTitle: "Axum mengtafel",
-    showPanels: "Panelen tonen",
     connecting: "Verbinden…",
     connected: "Verbonden",
     noConnection: "Geen verbinding sinds {time}",
