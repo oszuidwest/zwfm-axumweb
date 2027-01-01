@@ -630,17 +630,17 @@ const parts = {
 
     const list = [1, 2, 3, 4].map(n => ({ ...FADERS, n, title: `Modules ${4 * n - 3}-${4 * n}` })).concat({ ...MONITOR, n: 5 }, { n: 6, kind: "meter", title: "Meters", configured: true });
     const robin = me({ role: "operate" }), watching = person(robin.name, false, true), operating = { ...watching, operating: true };
+    const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
+    const q = await open("", { mock: busy });
+    await q.operate();
+    const places = () => q.evaluate(() => [...document.querySelectorAll(".panel button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
     for (const [width, height] of [[1366, 768], [360, 740]]) {
-      const busy = new Mock([robin, people(watching), { t: "panels", v: list }, status()], () => [people(operating), status({ operating: true })]);
-      const q = await open("", { mock: busy, viewport: { width, height } });
-      await q.operate();
-      const places = () => q.evaluate(() => [...document.querySelectorAll(".panel button, #mode")].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top].map(Math.round).join(); }).join(" "));
+      await q.setViewportSize({ width, height }); await q.waitForTimeout(150);
       const alone = await places();
       busy.send(people(person(long), person("Lisa"), operating)); await q.waitForTimeout(150);
       const together = await places();
       busy.send(people(operating)); await q.waitForTimeout(150);
       check(`${width} x ${height}, somebody comes and goes while you operate: every button stays where it is`, await q.locator(".panel").count() === list.length && together === alone && await places() === alone);
-      await q.context().close();
     }
   },
 

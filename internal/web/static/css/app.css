@@ -151,21 +151,19 @@ dialog .error { min-height: 20px; margin: 8px 0 16px; color: #a3261e; }
 
 @media (max-width: 599px) {
   #title { display: none; }
-  .status { margin-left: 0; margin-right: auto; text-align: left; }
-  .bar .people { position: static; }           /* the list opens at the edge of the screen */
-  .people ul { right: 12px; }
-
   /* On a phone the bar is one row at the bottom, near the thumb: iOS blurs the top edge of a page on the home screen.
-     Its height stays the same while operating, so the panels do not move. */
+     While operating its height stays the same, and the people come before the switch, so nothing moves under the hand. */
   #bar { order: 1; flex-wrap: nowrap; gap: 8px; min-height: 0; padding-block: 4px max(4px, env(safe-area-inset-bottom) - 12px); border-width: 2px 0 0; }
-  #bar .status { font-size: 12px; line-height: 15px; }
+  .status { margin: 0 auto 0 0; text-align: left; font-size: 12px; line-height: 15px; }
+  .status, .people { order: -1; }
   [data-mode="operate"] .status strong { display: none; }
-  #bar .mode { width: 152px; height: 36px; padding: 0 10px; gap: 8px; }
-  #bar summary { width: 36px; height: 36px; padding: 0; gap: 0; justify-content: center; border-radius: 18px; font-size: 0; }
-  #bar summary::after { content: attr(data-short); font-size: 13px; font-weight: 500; }
-  #bar summary i, .people:not(:has(li + li)) { display: none; }
+  .mode { width: 152px; height: 36px; padding: 0 10px; gap: 8px; }
+  .bar summary { width: 36px; height: 36px; padding: 0; gap: 0; justify-content: center; border-radius: 18px; font-size: 0; }
+  .bar summary::after { content: attr(data-short); font-size: 13px; font-weight: 500; }
+  .bar summary i, .people:not(:has(li + li)) { display: none; }
   .people:has(.operated) summary { background: var(--yellow); }
-  #bar :is(.status, .people) { order: -1; }    /* the switch stays where it is when somebody else comes */
-  #bar .notice, #bar details > :not(summary) { top: auto; bottom: calc(100% + 8px); }
+  .bar details { position: static; }           /* the lists open at the edge of the screen */
+  .bar details > :not(summary) { right: 12px; }
+  .notice, .bar details > :not(summary) { inset-block: auto calc(100% + 8px); }
 }
 @media (prefers-reduced-motion: reduce) { *, ::after { transition: none !important; } }
