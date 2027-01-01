@@ -23,6 +23,7 @@ import (
 
 	"github.com/oszuidwest/zwfm-axumweb/internal/access"
 	"github.com/oszuidwest/zwfm-axumweb/internal/bridge"
+	"github.com/oszuidwest/zwfm-axumweb/lab/entra"
 )
 
 type operation struct {
@@ -94,22 +95,28 @@ func (f *fakeSurface) sent() []operation {
 
 type env struct {
 	*Server
-	surface *fakeSurface
-	url     string
-	log     *bytes.Buffer // read only after Close
+	surface   *fakeSurface
+	page, url string
+	login     *entra.Entra  // nil in demo mode
+	log       *bytes.Buffer // read only after Close
 }
 
 func start(t *testing.T, labels map[int]map[uint16]string, values ...bridge.Update) *env {
+	t.Helper()
+	return serveTest(t, access.NewDemo(), labels, values)
+}
+
+func serveTest(t *testing.T, gate *access.Gate, labels map[int]map[uint16]string, values []bridge.Update) *env {
 	t.Helper()
 	e := &env{
 		surface: &fakeSurface{state: bridge.State{Rack: true}, values: values, labels: labels, subs: map[int]func(bridge.State, []bridge.Update){}},
 		log:     &bytes.Buffer{},
 	}
-	e.Server = New(e.surface, access.NewDemo(), slog.New(slog.NewTextHandler(e.log, nil)))
+	e.Server = New(e.surface, gate, slog.New(slog.NewTextHandler(e.log, nil)))
 	h := httptest.NewServer(e.Server)
 	t.Cleanup(h.Close)
 	t.Cleanup(e.Close)
-	e.url = "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"
+	e.page, e.url = h.URL, "ws"+strings.TrimPrefix(h.URL, "http")+"/ws"
 	return e
 }
 
@@ -289,11 +296,9 @@ func TestFirstMessages(t *testing.T) {
 // A browser that is already connected gets the panels when the console is found.
 func TestConsoleIsFoundLater(t *testing.T) {
 	t.Parallel()
-	s := New(bridge.Waiting("searching"), access.NewDemo(), slog.New(slog.DiscardHandler))
-	h := httptest.NewServer(s)
-	t.Cleanup(h.Close)
-	t.Cleanup(s.Close)
-	b := (&env{url: "ws" + strings.TrimPrefix(h.URL, "http") + "/ws"}).dial(t)
+	s := start(t, map[int]map[uint16]string{1: {1056: "PFL"}}, bridge.Update{Panel: 1, Object: 1104, Value: 512.0})
+	s.Use(bridge.Waiting("searching"))
+	b := s.dial(t)
 	b.until("searching", func(m message) bool { return m.T == "status" && !m.Rack && m.Problem == "searching" })
 	if list, ok := b.seen[2].V.([]any); b.seen[2].T != "panels" || !ok || len(list) != 0 {
 		t.Errorf("third message %+v, want an empty list of panels", b.seen[2])
@@ -303,13 +308,7 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	b.mustAnswer("no-console", false)
 
 	b.seen = nil
-	surface := &fakeSurface{
-		state:  bridge.State{Rack: true},
-		values: []bridge.Update{{Panel: 1, Object: 1104, Value: 512.0}},
-		labels: map[int]map[uint16]string{1: {1056: "PFL"}},
-		subs:   map[int]func(bridge.State, []bridge.Update){},
-	}
-	s.Use(surface)
+	s.Use(s.surface)
 	b.until("value", func(m message) bool { return m.T == "set" && m.V == 512.0 })
 
 	var order []string
@@ -323,8 +322,8 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	if got, want := slices.Compact(order), []string{"panels", "label", "status", "set"}; !slices.Equal(got, want) {
 		t.Errorf("order %v, want %v", got, want)
 	}
-	if list := b.seen[0].V.([]any); len(list) != len(surface.Panels()) {
-		t.Errorf("%d panels, want %d", len(list), len(surface.Panels()))
+	if list := b.seen[0].V.([]any); len(list) != len(s.surface.Panels()) {
+		t.Errorf("%d panels, want %d", len(list), len(s.surface.Panels()))
 	}
 	if !last.Rack || last.Problem != "" || last.Operating {
 		t.Errorf("last status %+v, want the new console in view mode", last)
@@ -332,16 +331,16 @@ func TestConsoleIsFoundLater(t *testing.T) {
 	b.mustOperate()
 	b.sensor(1, 1104, 5)
 	b.sensor(1, 1040, 1)
-	(&env{surface: surface}).eventually(t, time.Second, []operation{{1, 1104, 5}, {1, 1040, 1}})
+	s.eventually(t, time.Second, []operation{{1, 1104, 5}, {1, 1040, 1}})
 
 	// The panels change while button 1040 is held.
 	next := &fakeSurface{subs: map[int]func(bridge.State, []bridge.Update){}}
 	s.Use(next)
-	(&env{surface: surface}).eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
+	s.eventually(t, 0, []operation{{1, 1104, 5}, {1, 1040, 1}, {1, 1040, 0}})
 	b.until("the reason", func(m message) bool { return m.T == "notice" && m.V == "changed" })
-	surface.publish(bridge.State{Rack: true}) // nobody listens to the old one any more
-	b.sensor(1, 1040, 1)                      // a repeat that was on its way
-	b.mustAnswer("no-console", false)         // nobody operates a console that is not there yet
+	s.surface.publish(bridge.State{Rack: true}) // nobody listens to the old one any more
+	b.sensor(1, 1040, 1)                        // a repeat that was on its way
+	b.mustAnswer("no-console", false)           // nobody operates a console that is not there yet
 	if got := next.sent(); len(got) != 0 {
 		t.Errorf("new console got %v", got)
 	}

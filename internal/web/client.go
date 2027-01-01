@@ -105,7 +105,9 @@ func (c *client) setOperator(operating, busy bool, notice string) {
 }
 
 // setMe tells the browser who is looking, when that is news.
-func (c *client) setMe(me meMessage) {
+func (c *client) setMe(gate *access.Gate, user access.User) {
+	settings := gate.Store().Settings()
+	me := meMessage{"me", user.Name, user.Role, settings.Station, settings.Color, gate.Demo()}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.me != me {

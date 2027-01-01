@@ -198,11 +198,10 @@ func (s *Server) serveSocket(w http.ResponseWriter, r *http.Request) {
 		wake:    make(chan struct{}, 1),
 		gone:    make(chan struct{}, 1),
 		pressed: map[key]time.Time{},
-		me:      s.who(user),
-		meDue:   true,
 		sets:    map[key]any{},
 		touches: map[key]string{},
 	}
+	c.setMe(s.gate, user)
 	if !s.join(c) {
 		return
 	}
@@ -276,12 +275,6 @@ func (s *Server) send(ctx context.Context, c *client, messages []any) error {
 	ctx, cancel := context.WithTimeout(ctx, s.writeWait)
 	defer cancel()
 	return c.conn.Write(ctx, websocket.MessageText, data)
-}
-
-// who returns what the page shows about its user.
-func (s *Server) who(user access.User) meMessage {
-	settings := s.gate.Store().Settings()
-	return meMessage{"me", user.Name, user.Role, settings.Station, settings.Color, s.gate.Demo()}
 }
 
 // ping returns when the browser no longer answers or its user may not watch any more.

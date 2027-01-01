@@ -599,7 +599,7 @@ const parts = {
 
     /* The login page only shows up in a browser where nobody is logged in any more. */
     const other = await p.context().newPage();
-    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/objects.js"></script><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
+    await other.route("**/login", route => route.fulfill({ contentType: "text/html", body: '<body class="login"><script src="/js/texts.js"></script><script src="/js/page.js"></script>' }));
     await p.fill("#station", "Left behind");
     const again = p.waitForEvent("load", { timeout: 3000 }).then(() => true, () => false);
     await other.goto(program.address + "login");

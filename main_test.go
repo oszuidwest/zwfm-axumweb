@@ -254,7 +254,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 	var log bytes.Buffer // read only after stop
 	db := &database{}
 	b, stop := begin(t, config{localPort: ownPort(1), refreshEvery: 20 * time.Millisecond}, console.Addr, db, &log)
-	want := []string{""} // no panels at first
+	var want []string
 	check := func(step string) {
 		t.Helper()
 		if got := b.titles(); !slices.Equal(got, want) {
@@ -264,6 +264,7 @@ func TestPanelsAreNeverFinal(t *testing.T) {
 
 	// The console has just started: nothing, and then a panel without functions.
 	b.wait("no-panels", func(m message) bool { return m["problem"] == "no-panels" })
+	b.seen = nil // start counting after discovery first reports no panels
 	empty := faderPanel(101, "A")
 	empty.Configured = false
 	db.set(nil, empty)

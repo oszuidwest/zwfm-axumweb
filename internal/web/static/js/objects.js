@@ -1,7 +1,5 @@
 "use strict";
 /* Object numbers per kind of panel. Numbering starts at 1024. */
-const Axum = {};
-
 Axum.FBP = {                                   // panel with four faders
   display: (strip, line) => 1024 + line * 4 + strip,
   encoder: strip => 1032 + strip,

@@ -34,9 +34,10 @@ func (s *Server) leave(c *client) {
 	delete(s.clients, c)
 	c.unsubscribe()
 	if s.operator == c {
-		s.setOperator(nil, "")
+		s.setOperator(nil, "") // tells the people too
+	} else {
+		s.tellPeople()
 	}
-	s.tellPeople()
 }
 
 // tellPeople tells every browser who has the page open. A person with more than one
@@ -130,9 +131,11 @@ func (s *Server) recheck(c *client) bool {
 		s.setOperator(nil, "no-right")
 	}
 	if ok {
-		c.setMe(s.who(user))
-		c.user = user
-		s.tellPeople()
+		c.setMe(s.gate, user)
+		if user != c.user {
+			c.user = user
+			s.tellPeople()
+		}
 	}
 	return ok
 }

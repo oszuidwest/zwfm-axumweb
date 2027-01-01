@@ -1,6 +1,7 @@
 "use strict";
 /* All fixed texts of the page. Panel titles, displays and button texts come from the program.
    {name} is filled in by Axum.t(key, { name }). */
+const Axum = {};
 Axum.TEXTS = {
   en: {
     pageTitle: "Axum console",
