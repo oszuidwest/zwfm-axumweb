@@ -96,7 +96,7 @@ Rules:
 
 ## Login, rights and settings
 
-Package `access` lets people in with the authorization code flow of OpenID Connect, with PKCE, for one Microsoft tenant. The state, the nonce and the PKCE secret of a login under way are in a cookie, so only the browser that began can finish. The program checks the issuer, the audience, the expiry and the nonce of the ID token. It does not check the signature, because the token comes straight from the token endpoint over TLS (OpenID Connect Core 3.1.3.7, point 6).
+Package `access` lets people in with the authorization code flow of OpenID Connect, with PKCE, for one Microsoft tenant. It is a public client: there is no client secret. The state, the nonce and the PKCE verifier of a login under way are in a cookie, so only the browser that began can finish. The program checks the issuer, the audience, the expiry and the nonce of the ID token. It does not check the signature, because the token comes straight from the token endpoint over TLS (OpenID Connect Core 3.1.3.7, point 6).
 
 An account is recognised by its object ID (`oid`), which never changes. The name and the account name (`preferred_username`) can change and are only shown.
 

@@ -36,9 +36,8 @@ const (
 
 // Config says how people log in.
 type Config struct {
-	Tenant       string // of the organization at Microsoft
-	ClientID     string
-	ClientSecret string
+	Tenant   string // of the organization at Microsoft
+	ClientID string
 
 	Authority string // empty for login.microsoftonline.com; the lab has its own
 }
@@ -265,8 +264,7 @@ func (g *Gate) exchange(r *http.Request, code string, a attempt) (*claims, error
 	ctx, cancel := context.WithTimeout(r.Context(), exchangeLimit)
 	defer cancel()
 	form := url.Values{
-		"client_id": {g.cfg.ClientID}, "client_secret": {g.cfg.ClientSecret},
-		"grant_type": {"authorization_code"}, "code": {code},
+		"client_id": {g.cfg.ClientID}, "grant_type": {"authorization_code"}, "code": {code},
 		"redirect_uri": {redirectURI(r)}, "code_verifier": {a.verifier},
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.endpoint("token"), strings.NewReader(form.Encode()))

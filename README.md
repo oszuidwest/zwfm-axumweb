@@ -18,7 +18,7 @@ Open http://127.0.0.1:8094. This is a simulated console inside the program; noth
 
 You need a Linux computer with Docker and Docker Compose that can reach the console, an organization in Microsoft Entra ID, and an address with https for the page, such as `https://axum.example.org`. The steps below use a Cloudflare tunnel for that address, with a domain that is on Cloudflare.
 
-1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Web* with the redirect URI `https://axum.example.org/login/callback`, and make a client secret. Copy its *Value* right away, because Microsoft shows it only once. People can log in at the addresses that have a redirect URI there, and nowhere else.
+1. Register an application in the [Entra admin center](https://entra.microsoft.com), for accounts in your organization only. Add the platform *Mobile and desktop applications* with the redirect URI `https://axum.example.org/login/callback`. People can log in at the addresses that have a redirect URI there, and nowhere else. The platform *Web* does not work: there Microsoft asks for a client secret or a certificate, and the program has neither.
 2. Make a tunnel in the Cloudflare dashboard and copy its token. It is the long code in the installation command that Cloudflare shows; you do not need to run that command.
 3. Put [docker-compose.yml](docker-compose.yml) and [.env.example](.env.example) in a folder on the computer. Rename `.env.example` to `.env` and fill it in.
 4. Start it with `docker compose up -d`.
@@ -89,7 +89,7 @@ The program keeps the last 500 logins. It does not record who pressed what.
 
 ## Development
 
-`go run . -demo` starts the simulated console, with `/state` if `AXUMWEB_STATE_KEY` is set. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the first four `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
+`go run . -demo` starts the simulated console, with `/state` if `AXUMWEB_STATE_KEY` is set. `AXUMWEB_LISTEN` sets where the program listens, instead of on `127.0.0.1:8094`. Without `-demo` it keeps its data in `axumweb.json` in the current folder. To try the login on your own computer, add the redirect URI `http://localhost:8094/login/callback`, set the first three `AXUMWEB_` variables of `.env.example` in your shell, run `go run .` and open http://localhost:8094.
 
 `go test -race ./...` runs the tests; they use the fake console in `lab/rack` and the fake Microsoft login in `lab/entra`.
 

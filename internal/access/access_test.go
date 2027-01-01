@@ -44,9 +44,7 @@ func open(t *testing.T) *site {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Gate = New(Config{
-		Tenant: entra.Tenant, ClientID: entra.ClientID, ClientSecret: entra.ClientSecret, Authority: s.login.URL,
-	}, store, slog.New(slog.DiscardHandler))
+	s.Gate = New(Config{Tenant: entra.Tenant, ClientID: entra.ClientID, Authority: s.login.URL}, store, slog.New(slog.DiscardHandler))
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		if user, ok := s.Check(s.Token(r)); ok {
 			_, _ = w.Write([]byte(user.Name + " " + string(user.Role)))
