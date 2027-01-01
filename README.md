@@ -29,7 +29,7 @@ With another reverse proxy, leave `cloudflared` out of `docker-compose.yml` and 
 
 The management page tells when there is a new version. To update, run `docker compose pull` and `docker compose up -d`. The settings, people and login history are in the volume `data`, not encrypted, and stay.
 
-For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs, so let your monitoring look for `"console":true`: then the panels can be operated.
+For monitoring, `/status` answers without a login: `{"console":true,"problem":"","version":"v1.0.0"}`. It answers as long as the program runs, so let your monitoring look for `"console":true`: then there is contact with the console and at least one panel can be operated.
 
 Other programs, such as the control of a camera, can read the faders with their buttons, and the red lights. They cannot operate anything. Put a key of at least 32 characters in `AXUMWEB_STATE_KEY` in `.env`, run `docker compose up -d` again and let the other program send that key along:
 

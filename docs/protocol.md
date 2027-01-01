@@ -57,9 +57,9 @@ The program sends codes and the page holds the sentences, in every language it k
 
 | Code | In | Meaning |
 | --- | --- | --- |
-| `no-address-set` | problem | no manager has filled in the address of the console yet |
+| `no-address-set` | problem | no address of the console is filled in |
 | `searching` | problem | looking for the console |
-| `not-found` | problem | the console or its database cannot be reached; the program keeps trying |
+| `not-found` | problem | the panels could not be read from the database of the console; the program keeps trying |
 | `no-panels` | problem | no software panel that the program knows has functions assigned on the console |
 | `no-connection` | problem | the panels are known, but there is no contact with the console |
 | `no-address` | problem | the console answers but gives at least one panel no address; part of its software may have stopped |
@@ -103,7 +103,7 @@ A session is a random cookie. Sessions are only in memory. They end after 24 hou
 | Address | Who | What |
 | --- | --- | --- |
 | `GET /login`, `/login/start`, `/login/callback`, `POST /logout` | everybody | logging in and out |
-| `GET /status` | everybody | for monitoring: whether the panels can be operated, the problem code and the version |
+| `GET /status` | everybody | for monitoring: whether at least one panel can be operated, the problem code and the version |
 | `GET /state` | other programs with the key | what the panels show, see below. Without `AXUMWEB_STATE_KEY` this address does not exist |
 | `GET /`, `/ws` | everybody who is logged in | the console page, and over `/ws` all that it shows |
 | `GET /manage` | managers | the management page: settings, people and login history |
