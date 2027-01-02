@@ -1,56 +1,46 @@
 "use strict";
-/* Connection to the program that talks to the console. What cannot be sent at once is dropped. There is no queue on purpose. */
-Axum.WebSocketLink = class {
-  static CHECK_MS = 1000;
-  static SILENCE_MS = 5000;      // the program sends "alive" every 2 seconds
-  static MAX_BUFFER = 2048;      // a full buffer would make operations arrive late
-  static LOGIN = 4401;           // the program closes with this code when nobody is logged in, or no longer
-
-  constructor(url, handlers) {
-    this.url = url;
-    this.handlers = handlers;
-    this.ws = null;
-    this.tries = 0;
+/* There is only one connection. Forget a failed socket before releasing controls.
+   A late message must never make that connection live again. */
+Axum.WebSocketLink = (url, { onOpen, onLost, onBatch }) => {
+  let socket, watchdog, tries = 0;
+  function lose() {
+    if (!socket) return;
+    clearInterval(watchdog);
+    const old = socket;
+    socket = null;
+    old.close();
+    onLost();
+    setTimeout(connect, Math.min(5000, 500 * 2 ** tries++));
   }
-  start() {
-    window.addEventListener("offline", () => { if (this.ws) this.lose(); });
-    this.connect();
-  }
-
-  connect() {
-    const ws = new WebSocket(this.url);
-    this.ws = ws;
+  function connect() {
+    const ws = new WebSocket(url);
+    socket = ws;
     let heard = Date.now();
-    ws.onopen = () => { if (ws === this.ws) this.handlers.onOpen(); };
-    ws.onmessage = event => {
-      if (ws !== this.ws) return;
+    ws.onopen = () => { if (socket === ws) onOpen(); };
+    ws.onmessage = ({ data }) => {
+      if (socket !== ws) return;
       heard = Date.now();
       let batch;
-      try { batch = JSON.parse(event.data); } catch { batch = null; }
-      if (!Array.isArray(batch)) { console.warn("Unreadable frame", event.data); return; }
-      this.tries = 0;
-      this.handlers.onBatch(batch);
+      try { batch = JSON.parse(data); } catch { /* reported below */ }
+      if (!Array.isArray(batch)) return console.warn("Unreadable frame", data);
+      tries = 0;
+      onBatch(batch);
     };
-    ws.onclose = event => {
-      if (event.code === Axum.WebSocketLink.LOGIN) location.replace("/login");
-      else if (ws === this.ws) this.lose();
+    ws.onclose = ({ code }) => {
+      if (code === 4401) location.replace("/login");
+      else if (socket === ws) lose();
     };
-    this.watchdog = setInterval(() => { if (Date.now() - heard > Axum.WebSocketLink.SILENCE_MS) this.lose(); }, Axum.WebSocketLink.CHECK_MS);
+    // "alive" every two seconds, even when the desk is silent.
+    watchdog = setInterval(() => { if (Date.now() - heard > 5000) lose(); }, 1000);
   }
-
-  lose() {
-    clearInterval(this.watchdog);
-    const ws = this.ws;
-    this.ws = null;
-    ws.close();
-    this.handlers.onLost();
-    setTimeout(() => this.connect(), Math.min(5000, 500 * 2 ** this.tries++));
-  }
-
-  send(msg) {
-    if (this.ws?.readyState !== WebSocket.OPEN) return false;
-    if (this.ws.bufferedAmount > Axum.WebSocketLink.MAX_BUFFER) { this.lose(); return false; }
-    this.ws.send(JSON.stringify(msg));
-    return true;
-  }
+  window.addEventListener("offline", lose);
+  return {
+    start: connect,
+    send(msg) {
+      if (socket?.readyState !== WebSocket.OPEN) return false;
+      if (socket.bufferedAmount > 2048) { lose(); return false; }
+      socket.send(JSON.stringify(msg));
+      return true;
+    },
+  };
 };

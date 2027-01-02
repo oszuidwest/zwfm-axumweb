@@ -1,137 +1,115 @@
 "use strict";
-/* Meter panel: red lights, clock, levels and phase. Separate from the rest: without a panel of
-   kind "meter" nothing is built here and no animation runs. */
 {
-  const { METER, el, place, t } = Axum;
-  const MIN = -50, MAX = 5;
-  const FALL = 15;                             // dB per second
-  const HOLD_MS = 1500;
-  const height = db => Axum.interpolate(METER.scale, db);
-  const clamp = v => Number.isFinite(v) ? Math.max(MIN, Math.min(MAX, v)) : MIN;
+  const { t, el, box, lamp, display, line, write } = Axum;
   const two = v => String(Math.max(0, Math.round(v || 0))).padStart(2, "0");
-  const minutes = sec => Math.floor(sec / 60) + ":" + two(Math.floor(sec % 60));
+  const height = db => Math.round(Axum.interpolate(Axum.scale, db) * 10);
+  const frames = [], ticks = [];
+  let frame, last;
 
-  let bars = [], phases = [], ticks = [], frameId = 0, last = 0;
-
-  function bar(parent, store, n, o, x, y, h) {
-    const root = place(el("div", "level", parent), x - 5, y, 10, h);
-    const cover = el("div", "cover", root), peak = el("div", "peak", root);
-    const b = { cover, peak, target: MIN, value: MIN, hold: MIN, heldAt: 0, shown: null, shownHold: null };
-    store.watch(n, o, v => { b.target = clamp(v); });
-    bars.push(b);
-  }
-
-  /* Only transforms change: no layout and no redraw of the page. */
+  // One animation loop, only when we have live meters.
   function draw(now) {
-    const dt = Math.min(0.1, (now - last) / 1000);
+    const dt = Math.min(.1, (now - last) / 1000);
     last = now;
-    for (const b of bars) {
-      b.value = Math.max(b.target, b.value - FALL * dt);
-      if (b.value >= b.hold || now - b.heldAt > HOLD_MS) { b.hold = b.value; b.heldAt = now; }
-      const v = Math.round(height(b.value) * 10), h = Math.round(height(b.hold) * 10);
-      if (v !== b.shown) { b.shown = v; b.cover.style.transform = `scaleY(${1 - v / 1000})`; }
-      if (h !== b.shownHold) { b.shownHold = h; b.peak.style.transform = `translateY(${-h / 10}%)`; b.peak.style.opacity = h > 5 ? 1 : 0; }
+    for (const update of frames) update(now, dt);
+    frame = requestAnimationFrame(draw);
+  }
+  function run(live) {
+    if (!live) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    } else if (frames.length && !frame) {
+      last = performance.now();
+      draw(last);
     }
-    for (const p of phases) {
-      if (p.value === p.target) continue;
-      const step = 2.5 * dt;
-      p.value = Math.abs(p.target - p.value) <= step ? p.target : p.value + Math.sign(p.target - p.value) * step;
-      p.mark.style.transform = `translateX(${(2 - p.value) / 2 * 61}px)`;
-      p.mark.toggleAttribute("data-out", p.value > 1);
-    }
-    frameId = requestAnimationFrame(draw);
   }
 
-  function clock(body, store, n) {
-    const face = place(el("div", "lcd clock", body), 21, 191, 204, 49), facts = place(el("div", "lcd", body), 31, 940, 184, 32);
-    face.translate = facts.translate = false;
-    face.setAttribute("role", "group");
-    face.setAttribute("aria-label", t("clock"));
-    const source = el("span", "", face), time = el("span", "", face), mic = el("span", "", facts), end = el("span", "", facts);
-    const seen = {};
-    let tick;
-    for (const key of ["endEnabled", "endHour", "endMinute", "endSecond", "countDown", "micTimer"]) {
-      store.watch(n, METER[key], v => {
-        if (key === "micTimer" && Boolean(v) !== Boolean(seen.micTimer)) seen.micSince = Date.now();
-        seen[key] = v;
-        tick?.();
-      });
-    }
-    store.watch(n, METER.mainLabel, v => { source.textContent = v ? String(v).trim() : ""; });
-    const line = (name, value) => name + value.padStart(19 - name.length);      // 19 characters fit
-    tick = () => {
-      const now = new Date();
-      time.textContent = [now.getHours(), now.getMinutes(), now.getSeconds()].map(two).join(":");
-      mic.textContent = seen.micTimer ? line(t("micOpen"), minutes((Date.now() - seen.micSince) / 1000)) : "";
-      const at = seen.endEnabled ? [seen.endHour >= 24 ? "xx" : two(seen.endHour), two(seen.endMinute), two(seen.endSecond)].join(":") : "";
-      const left = seen.countDown > 0 ? Math.ceil(seen.countDown) + "s" : "";
-      end.textContent = at || left ? line(t(at ? "endTime" : "countDown"), [at, left].filter(Boolean).join(" ")) : "";
-    };
-    ticks.push(tick);
-    tick();
-  }
-
-  function redlights(body, store, n) {
-    const sign = place(el("i", "sign", body, "ON AIR"), 20, 66, 205.5, 50);
+  function build(body, watch) {
+    const sign = box(body, "sign", 20, 66, 205.5, 50, "i");
+    sign.textContent = "ON AIR";
     sign.ariaHidden = "true";
     sign.translate = false;
-    const spoken = el("span", "sr", body);
-    spoken.setAttribute("role", "status");
-    const row = el("ul", "reds", body);
-    const state = Array(8).fill(undefined);
-    state.forEach((_, i) => {
-      const li = place(el("li", "", row), 35.5 + 23.7 * i, 146, 9, 9);
-      const light = place(el("i", "led red", li), 0, 0, 9, 9), text = el("span", "sr", li);
-      store.watch(n, METER.redlight(i + 1), v => {
-        state[i] = v;
-        light.toggleAttribute("data-on", Boolean(v));
-        text.textContent = `${t("redLight")} ${i + 1}${v === undefined ? "" : " " + t(v ? "on" : "off")}`;
-        const live = state.some(Boolean);
-        sign.toggleAttribute("data-on", live);
-        const words = live ? t("onAir") : state.includes(undefined) ? "" : t("notOnAir");   // only when all are known
-        if (spoken.textContent !== words) spoken.textContent = words;
+    const spoken = el(body, "span", "sr"), row = el(body, "ul", "reds");
+    spoken.role = "status";
+    const lights = Array(8);
+    for (let i = 0; i < 8; i++) {
+      const li = box(row, "", 35.5 + 23.7 * i, 146, 9, 9, "li");
+      const light = lamp(li, true), text = el(li, "span", "sr");
+      watch(1041 + i, v => {
+        lights[i] = v;
+        light.toggleAttribute("data-on", !!v);
+        text.textContent = t("redLight") + " " + (i + 1) + (v === undefined ? "" : " " + t(v ? "on" : "off"));
+        const on = sign.toggleAttribute("data-on", lights.some(Boolean));
+        write(spoken, on ? t("onAir") : lights.includes(undefined) ? "" : t("notOnAir"));
       });
+    }
+
+    const [source, time] = display(body, 21, 191, 204, 49, "lcd clock");
+    const [mic, end] = display(body, 31, 940, 184);
+    time.parentNode.role = "group";
+    time.parentNode.ariaLabel = t("clock");
+    watch(1040, v => { source.textContent = v ? String(v).trim() : ""; });
+    let since;
+    const fact = (key, text) => t(key) + text.padStart(19 - t(key).length);
+    function tick(enabled, h, m, s, left, open) {
+      since = open ? since ?? Date.now() : null;
+      const now = new Date(), seconds = Math.floor((now - since) / 1000);
+      time.textContent = now.toTimeString().slice(0, 8);
+      mic.textContent = open ? fact("micOpen", Math.floor(seconds / 60) + ":" + two(seconds % 60)) : "";
+      const at = enabled ? [h >= 24 ? "xx" : two(h), two(m), two(s)].join(":") : "";
+      const text = [at, left > 0 && Math.ceil(left) + "s"].filter(Boolean).join(" ");
+      end.textContent = text && fact(at ? "endTime" : "countDown", text);
+    }
+    ticks.push(watch([1050, 1051, 1052, 1053, 1054, 1094], tick));
+
+    Axum.art.STEREO.forEach(({ x, y, h }, i) => {
+      const unit = el(body), first = [1024, 1029, 1034, 1037][i];
+      unit.role = "img";
+      for (let k = 0; k < 2; k++) {
+        const level = box(unit, "level", x + 56 * k - 33, y + 84, 10, h);
+        const cover = el(level, "div", "cover").style, peak = el(level, "div", "peak").style;
+        let target, value, hold, heldAt, shown;
+        watch(first + k, v => { target = Number.isFinite(v) ? Math.min(5, Math.max(-50, v)) : -50; });
+        frames.push((now, dt) => {
+          // Rise immediately, fall 15 dB/s. Snap to the desk on reconnect.
+          value = frame ? Math.max(target, value - 15 * dt) : target;
+          const v = height(value);
+          if (v !== shown) {
+            shown = v;
+            cover.transform = `scaleY(${1 - v / 1000})`;
+          }
+          if (!frame || value >= hold || now - heldAt > 1500) {
+            if (hold === undefined || v !== height(hold)) {
+              peak.transform = `translateY(${-v / 10}%)`;
+              peak.opacity = v > 5 ? 1 : 0;
+            }
+            hold = value;
+            heldAt = now;
+          }
+        });
+      }
+      if (i < 2) {
+        const mark = box(unit, "mark", x - 35, y + h + 115.5, 9, 5);
+        let target = 0, value = null;
+        watch(first + 2, v => { if (v === undefined || v >= 0 && v <= 2) target = v ?? 0; });
+        frames.push((_, dt) => {
+          if (value === target) return;
+          const step = 2.5 * dt;
+          value = Math.min(value + step, Math.max(target, value - step));
+          mark.style.transform = `translateX(${(2 - value) / 2 * 61}px)`;
+          mark.toggleAttribute("data-out", value > 1);
+        });
+      }
+      const lcd = display(unit, x - 38.3, y + 12), names = [];
+      const labels = i < 2 ? [first + 3, first + 4] : [first + 2];
+      labels.forEach((o, k) => watch(o, v => {
+        names[k] = line(lcd[k], v);
+        unit.ariaLabel = t("levelMeter", { nr: i + 1, names: names.join(" ") }).trim();
+      }));
     });
   }
-
-  function stereo(body, store, n, m, i) {
-    const { x, y, h } = Axum.art.STEREO[i];
-    const unit = el("div", "", body), names = m.labels.map(() => "");
-    unit.setAttribute("role", "img");
-    bar(unit, store, n, m.left, x - 28, y + 84, h);
-    bar(unit, store, n, m.right, x + 28, y + 84, h);
-    if (m.phase) {
-      const p = { mark: place(el("div", "mark", unit), x - 35, y + h + 115.5, 9, 5), target: 0, value: null };
-      store.watch(n, m.phase, v => { if (v === undefined || (v >= 0 && v <= 2)) p.target = v ?? 0; });
-      phases.push(p);
-    }
-    const show = Axum.display(unit, x - 38.3, y + 12);
-    m.labels.forEach((o, k) => store.watch(n, o, v => {
-      names[k] = show(k, v);
-      unit.setAttribute("aria-label", t("levelMeter", { nr: i + 1, names: names.join(" ") }).trim());
-    }));
-  }
-
-  function meterPanel(panel, { store }) {
-    const [root, body] = Axum.plate(panel, "crm meters", Axum.art.meter());
-    redlights(body, store, panel.n);
-    clock(body, store, panel.n);
-    METER.stereo.forEach((m, i) => stereo(body, store, panel.n, m, i));
-    return root;
-  }
-
-  Axum.builders.meter = meterPanel;
   Axum.meters = {
-    reset() { cancelAnimationFrame(frameId); frameId = 0; bars = []; phases = []; ticks = []; },
-    /* current: the values are current */
-    run(current) {
-      if (current && bars.length && !frameId) {
-        for (const b of bars) b.value = b.hold = b.target;
-        last = performance.now();
-        draw(last);
-      }
-      if (!current) { cancelAnimationFrame(frameId); frameId = 0; }
-    },
-    second() { ticks.forEach(tick => tick()); },
+    build, run,
+    reset() { run(false); frames.length = ticks.length = 0; },
+    second() { for (const tick of ticks) tick(); },
   };
 }

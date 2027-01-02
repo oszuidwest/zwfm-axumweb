@@ -1,253 +1,203 @@
 "use strict";
 {
-  const { el, t } = Axum;
+  const { t, el, write } = Axum;
   const $ = id => document.getElementById(id);
-  const main = $("panels").parentElement;
-  const IDLE_MS = 120000;                      // the program ends operating after 2 minutes without use
-  const WARN_MS = 30000;
+  const panels = $("panels"), main = panels.parentElement, mode = $("mode");
+  const dialog = $("ask"), cancel = $("ask-cancel"), ok = $("ask-ok"), warning = $("ask-busy");
+  const store = Axum.store();
+  let connected = false, live = false, busy = false, problem, lostAt, operator;
+  let requested = false, waiting = false, operating = false, last = 0, timeout;
+  const named = key => t(key, { name: operator && !operator.you ? operator.name : t("otherBrowser") });
+  const controls = Axum.controls(main, () => operating, (n, o, v) => {
+    if (!operating || !link.send({ t: "sensor", n, o, v })) return false;
+    last = Date.now();
+    return true;
+  }, () => notice(t(!connected ? "refusedOffline" : !live ? "refusedConsole" : mode.hidden ? "notice.no-right" : "refusedView"), 3000));
 
-  const store = new Axum.Store();
-  const state = {
-    open: false,                               // connected to the program
-    rack: false, busy: false, problem: "",
-    granted: false,                            // the program says this browser operates
-    asked: false,                              // the user wants to operate
-    waiting: false,                            // request under way
-    lostAt: null, lastSensor: 0,
-    role: "",                                  // of the user
-    operator: undefined,                       // who operates, from the list of people
-  };
-  let panels = [];
-
-  const live = () => state.open && state.rack;
-  const operating = () => live() && state.granted && state.asked;
-
-  const controls = new Axum.Controls({
-    store,
-    mayOperate: operating,
-    maySwipe: () => visualViewport.scale > 1 || main.scrollWidth > main.clientWidth || main.scrollHeight > main.clientHeight,
-    emit(n, o, v) {
-      if (!operating() || !link.send({ t: "sensor", n, o, v })) return false;
-      state.lastSensor = Date.now();
-      return true;
-    },
-    refused() {
-      notice(!state.open ? t("refusedOffline")
-        : !state.rack ? t("refusedConsole")
-        : state.role === "watch" ? t("notice.no-right")
-        : t("refusedView"), 3000);
-    },
-  });
-
-  /* ---------- Messages from the program ---------- */
-  const time = date => date.toLocaleTimeString(Axum.language, { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
-
-  const handlers = {
-    onOpen() { state.open = true; render(); },
-    onBatch(batch) {
-      /* The console is back: only what comes with or after this frame counts as current. */
-      if (!state.rack && batch.some(msg => msg.t === "status" && msg.rack)) store.expire();
-      for (const msg of batch) {
-        if (msg.t === "set") store.set(msg.n, msg.o, msg.v);
-        else if (msg.t === "status") onStatus(msg);
-        else if (msg.t === "notice") onNotice(msg.v);
-        else if (msg.t === "touch") controls.touch(msg.n, msg.o, msg.v);
-        else if (msg.t === "people") onPeople(msg.v);
-        else if (msg.t === "me") onMe(msg);
-        else if (msg.t === "panels") onPanels(msg.v);
-        else if (msg.t === "label") store.setLabel(msg.n, msg.o, msg.v);
-      }
-      if (live()) store.dropExpired();
-      render();
-    },
-    onLost() {
-      if (state.open || !state.lostAt) state.lostAt = new Date();
-      endOperating(operating() ? t("endedOffline") : "");
-      Object.assign(state, { open: false, rack: false, busy: false, problem: "" });
-      onPeople([]);
-      store.expire();
-      closeDialog();
-      render();
-    },
-  };
-
-  function onStatus(msg) {
-    const was = operating(), hadRack = state.rack;
-    if (msg.rack && !hadRack) state.lostAt = null;
-    if (!msg.rack && hadRack) { state.lostAt = new Date(); store.expire(); }
-    Object.assign(state, { rack: Boolean(msg.rack), busy: Boolean(msg.busy), granted: Boolean(msg.operating), problem: msg.problem ? t("problem." + msg.problem) : "" });
-    /* Why it ended comes as a notice, before or after this status. */
-    if (was && !operating()) endOperating(t(msg.rack ? "endedOther" : "endedConsole"));
-    if (state.waiting && state.granted) { state.waiting = false; state.lastSensor = Date.now(); notice(""); closeDialog(); }
-    /* The program thinks we operate but this page does not: hand back, so others are not kept waiting. */
-    if (msg.operating && !state.asked) link.send({ t: "operate", v: false });
-    updateDialog();
-  }
-
-  /* Why operating was refused or has ended. */
-  const REFUSALS = new Set(["busy", "no-console"]);
-  function onNotice(code) {
-    const text = code === "busy" ? "" : named("notice." + code);   // the dialog already says who operates
-    if (state.waiting) answer(text);
-    else if (["idle", "taken-over", "changed", "no-right"].includes(code)) endOperating(text);
-    else if (!REFUSALS.has(code) && operating()) endOperating(t("endedOther"));   // a refusal here answers a cancelled request
-  }
-
-  /* Who has this page open, and which of them operates. */
-  function onPeople(list) {
-    state.operator = list.find(p => p.operating);
-    if (list.length) $("people").hidden = false;
-    if (list.length < 2) $("people").open = false;
-    $("people-count").textContent = t("people", { count: list.length });
-    $("people-count").parentElement.dataset.short = list.length;   // on a phone
-    $("people-list").replaceChildren(...list.map(p => {
-      const line = el("li");
-      if (p.operating) line.dataset.operating = "";
-      el("i", "", line).ariaHidden = "true";
-      el("span", "", line, p.name).translate = false;
-      el("small", "", line, [p.you && t("you"), p.operating && t("operates")].filter(Boolean).join(", ") || t("watches"));
-      return line;
-    }));
-    updateDialog();
-  }
-  /* A text about who operates. "Another browser" can also be your own. */
-  const named = key => t(key, { name: state.operator && !state.operator.you ? state.operator.name : t("otherBrowser") });
-
-  /* Who is looking, before the first panels and again whenever a name, the role or the colour changes. */
-  function onMe(me) {
-    state.role = me.role;
-    $("me").hidden = false;
-    const summary = $("me").querySelector("summary"), words = me.name.split(" ");
-    summary.textContent = me.name;
-    summary.dataset.short = words[0].charAt(0) + (words.length > 1 ? words.at(-1).charAt(0) : "");
-    $("to-manage").hidden = me.role !== "manage";
-    if (me.role !== "manage") new BroadcastChannel("axumweb").postMessage("no manager");   // closes a management page in another tab
-    $("logout").hidden = me.demo;
-    $("title").textContent = me.station || "Axum";
-    document.documentElement.style.setProperty("--brand", me.color);   // only next to the name of the station
-  }
-
-  /* It can arrive later with other panels, even of another console. Numbers may then
-     mean something else, so all values expire. */
-  function onPanels(list) {
-    closeDialog();
-    controls.releaseAll();
-    controls.marks.clear();
-    if (!store.fresh) store.expire();
-    store.clearPanels();
-    panels = list.filter(p => Axum.builders[p.kind]);
-    Axum.meters.reset();
-    let strips = 1;
-    $("panels").replaceChildren(...panels.map(p => {
-      const root = p.configured === false ? Axum.emptyPanel(p) : Axum.builders[p.kind](p, { store, controls }, strips);
-      if (p.kind === "fader") strips += 4;
-      return root;
-    }));
-    requestAnimationFrame(layout);             // after the other messages: they can change the height of the bar
-  }
-
-  /* ---------- Size of the panels ---------- */
-  /* Panels are 1024 high and scale as a whole. The whole console is on the page: if it would get too small
-     to operate, the page scrolls. Sideways if possible, and on a very low screen also down. */
-  const WIDTH = { fader: 392, monitor: 246, meter: 246 }, HEIGHT = 1024, GAP = 2, EDGE = 8;
-  const SMALL = 0.6;
-
-  function layout() {
-    const width = panels.reduce((sum, p) => sum + WIDTH[p.kind], 0);
-    const byWidth = (main.clientWidth - 2 * EDGE - GAP * (panels.length - 1)) / width;
-    const byHeight = (main.clientHeight - 2 * EDGE) / HEIGHT;
-    $("panels").style.setProperty("--scale", Math.max(SMALL, byWidth < SMALL ? byHeight : Math.min(byWidth, byHeight)).toFixed(4));
-  }
-  new ResizeObserver(layout).observe(main);    // the window, another row in the bar or a scrollbar
-
-  /* ---------- Operating on and off ---------- */
-  const dialog = $("ask");
-
-  function endOperating(reason) {
-    controls.releaseAll();
-    state.granted = state.asked = state.waiting = false;
-    if (reason) notice(reason);
-  }
-  $("mode").onclick = () => {
-    if (!live()) return;
-    if (operating()) {
-      endOperating("");                        // release everything first, then hand back
-      link.send({ t: "operate", v: false });
-      render();
-      return;
-    }
-    notice("");
-    answer("");
-    dialog.showModal();                        // with the focus on Cancel
-  };
-  $("ask-form").onsubmit = event => {
-    event.preventDefault();
-    if (state.waiting) return;
-    $("ask-error").textContent = "";
-    state.asked = state.waiting = true;
-    if (!link.send({ t: "operate", v: true, takeover: state.busy })) return answer(t("askOffline"));
-    clearTimeout(answer.timer);
-    answer.timer = setTimeout(() => { if (state.waiting) { link.send({ t: "operate", v: false }); answer(t("askSilent")); } }, 5000);
-    updateDialog();
-  };
-  $("ask-cancel").onclick = () => closeDialog();
-  dialog.addEventListener("close", () => {
-    /* Cancelled while the request was under way: hand back at once. */
-    if (state.waiting) { state.waiting = state.asked = false; link.send({ t: "operate", v: false }); }
-    render();
-  });
-  function closeDialog() { if (dialog.open) dialog.close(); }
-  function answer(text) {
-    $("ask-error").textContent = text;
-    state.asked = state.waiting = false;
-    updateDialog();
-  }
-  function updateDialog() {
-    if (dialog.open && state.busy && $("ask-busy").hidden) $("ask-cancel").focus();   // a key that is held must not take over
-    $("ask-busy").hidden = !state.busy;
-    write($("ask-busy"), named("askBusy"));
-    $("ask-ok").setAttribute("aria-describedby", state.busy ? "ask-busy" : "");
-    $("ask-ok").textContent = state.waiting ? t("askWaiting") : t(state.busy ? "askTakeover" : "askOk");
-    $("ask-ok").disabled = !live();
-  }
-
-  /* ---------- Status bar ---------- */
-  function notice(text, ms) {
+  function notice(text = "", duration) {
     clearTimeout(notice.timer);
     $("notice-text").textContent = text;
     $("notice").hidden = !text;
-    if (ms) notice.timer = setTimeout(() => notice(""), ms);
+    if (duration) notice.timer = setTimeout(notice, duration);
   }
-  $("notice-close").onclick = () => notice("");
+  $("notice-close").onclick = () => notice();
 
-  const write = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  function question(error) {
+    if (error !== undefined) $("ask-error").textContent = error;
+    if (dialog.open && busy && warning.hidden) cancel.focus(); // a held key must not take over
+    warning.hidden = !busy;
+    write(warning, named("askBusy"));
+    ok.setAttribute("aria-describedby", busy ? warning.id : "");
+    ok.textContent = t(waiting ? "askWaiting" : busy ? "askTakeover" : "askOk");
+    ok.disabled = !live;
+  }
+
+  function handBack() {
+    requested = waiting = false;
+    link.send({ t: "operate", v: false });
+  }
+  function stop(reason) {
+    controls.release();
+    operating = requested = waiting = false;
+    if (reason) notice(reason);
+  }
+  mode.onclick = () => {
+    if (!live) return;
+    if (operating) {
+      stop(); // send releases before handing back
+      handBack();
+      render();
+    } else {
+      notice();
+      question("");
+      dialog.showModal();
+    }
+  };
+  cancel.onclick = () => dialog.close();
+  dialog.onclose = () => {
+    if (waiting) handBack();
+    render();
+  };
+  $("ask-form").onsubmit = event => {
+    event.preventDefault();
+    if (waiting) return;
+    requested = waiting = link.send({ t: "operate", v: true, takeover: busy });
+    question(waiting ? "" : t("askOffline"));
+    clearTimeout(timeout);
+    timeout = setTimeout(() => {
+      if (waiting) {
+        handBack();
+        question(t("askSilent"));
+      }
+    }, 5000);
+  };
+
+  function status(msg) {
+    if (!msg.rack && live) lostAt = new Date();
+    if (msg.rack && !live) {
+      lostAt = null;
+      store.expire(); // the program sends the values after the status, in the same frame
+    }
+    live = connected && !!msg.rack;
+    busy = !!msg.busy;
+    problem = msg.problem && t("problem." + msg.problem);
+    const was = operating;
+    operating = live && requested && !!msg.operating;
+    if (was && !operating) { // authority already lost, Go owns release
+      stop(t(live ? "endedOther" : "endedConsole"));
+    }
+    if (waiting && msg.operating) {
+      waiting = false;
+      last = Date.now();
+      notice();
+      dialog.close();
+    }
+    if (msg.operating && !requested) handBack();
+    question();
+  }
+  function reason({ v: code }) {
+    const text = code === "busy" ? "" : named("notice." + code);
+    if (waiting) {
+      requested = waiting = false;
+      question(text);
+    } else if (["idle", "taken-over", "changed", "no-right"].includes(code)) stop(text);
+    else if (operating && code !== "busy" && code !== "no-console") stop(t("endedOther"));
+  }
+
+  function people({ v: list }) {
+    const menu = $("people"), count = $("people-count");
+    operator = list.find(p => p.operating);
+    if (list.length) menu.hidden = false;
+    if (list.length < 2) menu.open = false;
+    count.textContent = t("people", { count: list.length });
+    count.parentElement.dataset.short = list.length;
+    $("people-list").replaceChildren(...list.map(({ operating, you, name }) => {
+      const row = el(null, "li");
+      if (operating) row.dataset.operating = "";
+      el(row, "i").ariaHidden = "true";
+      el(row, "span", "", name).translate = false;
+      el(row, "small", "", [you && t("you"), operating && t("operates")].filter(Boolean).join(", ") || t("watches"));
+      return row;
+    }));
+    question();
+  }
+  function me({ role, name, station, color, demo }) {
+    const menu = $("me"), summary = menu.firstElementChild, words = name.split(" ");
+    menu.hidden = false;
+    summary.textContent = name;
+    summary.dataset.short = name.charAt(0) + (words.length > 1 ? words.at(-1).charAt(0) : "");
+    mode.hidden = role === "watch";
+    $("to-manage").hidden = role !== "manage";
+    if (role !== "manage") new BroadcastChannel("axumweb").postMessage("no manager");
+    $("logout").hidden = demo;
+    $("title").textContent = station || "Axum";
+    document.documentElement.style.setProperty("--brand", color);
+  }
+
+  // At least .6 scale. When the console cannot fit, use the height and scroll sideways.
+  let width = 0;
+  function layout() {
+    const x = (main.clientWidth - 16 - 2 * (panels.childElementCount - 1)) / width;
+    const y = (main.clientHeight - 16) / 1024;
+    panels.style.setProperty("--scale", Math.max(.6, x < .6 ? y : Math.min(x, y)).toFixed(4));
+  }
+  new ResizeObserver(layout).observe(main);
+  function rebuild({ v: list }) {
+    dialog.close();
+    controls.release();
+    store.reset();
+    Axum.meters.reset();
+    width = 0;
+    let strip = 1;
+    panels.replaceChildren();
+    for (const p of list) {
+      if (!["fader", "monitor", "meter"].includes(p.kind)) continue;
+      Axum.panel(panels, p, strip, store.panel(p.n), controls);
+      width += p.kind === "fader" ? 392 : 246;
+      if (p.kind === "fader") strip += 4;
+    }
+    requestAnimationFrame(layout);
+  }
+
   function render() {
-    const on = operating();
-    const conn = live() ? "ok" : state.lostAt || panels.length ? "lost" : "connecting";
+    const conn = live ? "ok" : lostAt || width ? "lost" : "connecting";
     document.body.dataset.conn = conn;
-    document.body.dataset.mode = on ? "operate" : "view";
-    if (controls.pressed.size) state.lastSensor = Date.now();
-    const left = Math.ceil((IDLE_MS - (Date.now() - state.lastSensor)) / 1000);
-    const since = state.lostAt ? time(state.lostAt) : "";
-    write($("status-main"), conn === "connecting" ? t(state.open ? "noPanelsYet" : "connecting")
-      : !state.open ? t("noConnection", { time: since })
-      : !state.rack ? state.lostAt ? t("noConsole", { time: since }) : t("noConsoleYet")
-      : t("connected"));
+    document.body.dataset.mode = operating ? "operate" : "view";
+    const seconds = Math.max(0, 120 - Math.floor((Date.now() - last) / 1000));
+    const time = lostAt?.toLocaleTimeString(Axum.language, { timeStyle: "medium", hourCycle: "h23" }) || "";
+    write($("status-main"), t(live ? "connected"
+      : conn === "connecting" ? connected ? "noPanelsYet" : "connecting"
+      : !connected ? "noConnection" : lostAt ? "noConsole" : "noConsoleYet", { time }));
     write($("status-sub"), conn === "connecting" ? t("operatingBlocked")
-      : conn === "lost" ? state.problem || t("valuesStale")
-      : on ? (left * 1000 <= WARN_MS ? t("stopsIn", { seconds: Math.max(0, left) }) : t("youOperate"))
-      : state.problem || (state.busy ? named("otherOperates") : t("viewOnly")));
-    $("empty").hidden = !state.open || panels.length > 0;
-    write($("empty"), state.problem || t("problem.searching"));
-    $("mode").hidden = state.role === "watch";
-    $("mode").disabled = !live() || !panels.length;
-    $("mode").setAttribute("aria-checked", String(on));
-    write($("mode-text"), t(on ? "modeOn" : "modeOff"));
-    Axum.meters.run(live() && !store.fresh);
+      : operating ? t(seconds <= 30 ? "stopsIn" : "youOperate", { seconds })
+      : problem || (!live ? t("valuesStale") : busy ? named("otherOperates") : t("viewOnly")));
+    $("empty").hidden = !connected || !!width;
+    write($("empty"), problem || t("problem.searching"));
+    mode.disabled = !live || !width;
+    mode.ariaChecked = operating;
+    write($("mode-text"), t(operating ? "modeOn" : "modeOff"));
+    Axum.meters.run(live);
   }
   setInterval(() => { render(); Axum.meters.second(); }, 1000);
-
-  /* ---------- Start ---------- */
-  const link = new Axum.WebSocketLink(location.origin.replace("http", "ws") + "/ws", handlers);
+  // Everything else is for the store: a value, a label or a touch of one object.
+  // It ignores "alive", which only shows that the connection works.
+  const receive = { status, people, me, notice: reason, panels: rebuild };
+  const link = Axum.WebSocketLink(location.origin.replace("http", "ws") + "/ws", {
+    onOpen() { connected = true; render(); },
+    onBatch(batch) {
+      for (const msg of batch) (receive[msg.t] ?? store.update)(msg);
+      if (live) store.refresh(); // what the console did not send again is unknown
+      render();
+    },
+    onLost() {
+      if (connected || !lostAt) lostAt = new Date();
+      stop(operating && t("endedOffline"));
+      connected = live = busy = false;
+      problem = "";
+      people({ v: [] });
+      dialog.close();
+      render();
+    },
+  });
   link.start();
 }

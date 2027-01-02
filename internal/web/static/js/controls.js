@@ -1,212 +1,182 @@
 "use strict";
-/* Buttons, faders and knobs. Everything that is pressed or held is in one list,
-   so that it can be released in one go. */
-Axum.Controls = class {
-  static SETTLE_MS = 300;        // after letting go: wait for the last echo of the console
-  static CONFIRM_MS = 1000;      // no echo by then: the console did not accept the movement
-  static SEND_MS = 50;           // a fader sends at most 20 times per second
-  static TOUCH_MS = 1000;        // how long the name of somebody else stays
-  static SWIPE_MS = 300;         // a finger that stays on a button for this long does not swipe
-  static SWIPE_PX = 8;           // and one that moves this far does
-  static REPEAT_MS = 500;        // sign of life: the program releases what gets no repeat for 1.5 seconds
+// Everything that can be pressed or held: buttons, the plus and minus of an
+// encoder, faders and knobs. A control has one hold at most, and all holds are
+// in one list, so that whatever ends operating releases them in one go.
+//
+// A press sends a 1 and its release exactly one 0, however it ends. Once the
+// connection or the right to operate is gone, the program sends that 0. It also
+// does when it has not heard a held button for 1.5 seconds, so a held button
+// repeats its 1 every half second.
+//
+// Forget a hold before calling anything that sends: a full socket releases
+// the entire panel from inside that call.
+Axum.controls = (main, operating, send, refused) => {
+  // holds: how to end each control in use, also one where a finger still waits.
+  // pressed: how to repeat each control that has sent a 1 and owes a 0.
+  const holds = new Set(), pressed = new Set();
+  const release = () => { for (const end of holds) end(); };
+  setInterval(() => { for (const repeat of pressed) repeat(); }, 500);
 
-  /* emit(n, o, v) sends, mayOperate() says whether operating is allowed, maySwipe() whether the page
-     can scroll, refused() reports a refused touch */
-  constructor({ store, emit, mayOperate, maySwipe, refused }) {
-    Object.assign(this, { store, emit, mayOperate, maySwipe, refused });
-    this.holds = new Map();
-    this.pressed = new Map();                  // held buttons and touched faders: these count as operating
-    this.marks = new Map();                    // "n:o" -> where to show that somebody else uses this
-    setInterval(() => { for (const [n, o] of [...this.pressed.values()]) this.emit(n, o, 1); }, Axum.Controls.REPEAT_MS);
-    const all = () => this.releaseAll();
-    window.addEventListener("blur", all);
-    window.addEventListener("pagehide", all);
-    document.addEventListener("visibilitychange", () => { if (document.hidden) all(); });
-    document.addEventListener("freeze", all);
-    /* The browser takes all fingers away when one of them scrolls. So no scrolling with a button or fader in use,
-       or with a second finger while the first one waits, see bindHold. */
-    document.addEventListener("touchmove", event => {
-      if (this.holds.size && (event.touches.length > 1 || document.querySelector(".panel [data-held]"))) event.preventDefault();
-    }, { passive: false });
-  }
+  window.addEventListener("blur", release);
+  window.addEventListener("pagehide", release);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) release(); });
+  document.addEventListener("freeze", release);
+  // A browser that scrolls takes every finger away. So no scrolling with a
+  // control held, nor with a second finger while the first one still waits.
+  document.addEventListener("touchmove", e => {
+    if (holds.size && (e.touches.length > 1 || main.querySelector("[data-held]"))) e.preventDefault();
+  }, { passive: false });
 
-  /* Shows on el when somebody else uses one of these objects, see touch. */
-  mark(el, n, ...objects) {
-    const mark = { el, timer: 0 };
-    for (const o of objects) if (o) this.marks.set(n + ":" + o, mark);
-  }
-  /* Somebody else uses a control. What is held comes again every REPEAT_MS, so the name stays. */
-  touch(n, o, name) {
-    const mark = this.marks.get(n + ":" + o);
-    if (!mark) return;
-    mark.el.dataset.by = name;
-    clearTimeout(mark.timer);
-    mark.timer = setTimeout(() => { delete mark.el.dataset.by; }, Axum.Controls.TOUCH_MS);
-  }
-
-  hold(id, end, el) {                          // el shows that it is held; a finger that still waits has none
-    if (this.holds.has(id)) return false;
-    if (!this.mayOperate()) { this.refused(); return false; }
-    this.holds.set(id, () => { el?.toggleAttribute("data-held", false); end(); });
-    el?.toggleAttribute("data-held", true);
-    return true;
-  }
-  release(id) {
-    const end = this.holds.get(id);
-    if (!end) return;
-    this.holds.delete(id);
-    end();
-  }
-  releaseAll() { for (const id of [...this.holds.keys()]) this.release(id); }
-
-  /* Shared by everything you can hold: mouse, finger and key always end in release. key handles a key and says
-     whether it was one of ours; without it Space and Enter press. */
-  bindHold(el, id, { begin, move, key }) {
-    key ??= event => {                         // a button: the space bar or Enter
-      if (event.key !== " " && event.key !== "Enter") return false;
-      if (!event.repeat) begin();
-      return true;
-    };
-    let pointer = null, from = null, refused = false;   // from: where a finger came down that can still become a swipe
-    const free = () => { pointer = null; this.release(id); };
-    const start = event => { this.release(id); return begin(event); };
-    /* If the console does not fit or is zoomed in, a finger can also swipe, and that must not operate anything. So a button
-       waits until the finger stays or lets go, and a fader until it moves up or down. */
-    el.addEventListener("pointerdown", event => {
-      refused = !this.mayOperate();
-      if (refused || event.button !== 0 || event.ctrlKey || pointer !== null) return;
-      if (event.pointerType === "touch" && this.maySwipe()) {
-        if (!this.hold(id, () => { from = null; })) return;
-        from = event;
-        if (!move) setTimeout(() => { if (from === event) start(); }, Axum.Controls.SWIPE_MS);
-      } else if (!begin(event)) return;
-      pointer = event.pointerId;
-      try { el.setPointerCapture(pointer); } catch { /* the pointer is already gone */ }
-    });
-    el.addEventListener("click", () => { if (refused) this.refused(); });   // and not on pointerdown: that can be a swipe
-    el.addEventListener("pointermove", event => {
-      if (event.pointerId !== pointer || !this.holds.has(id)) return;
-      if (!from) return move?.(event);
-      const x = Math.abs(event.clientX - from.clientX), y = Math.abs(event.clientY - from.clientY);
-      if (Math.max(x, y) < Axum.Controls.SWIPE_PX) return;
-      if (!move || x >= y) return this.release(id);
-      if (start(from)) move(event);
-    });
-    el.addEventListener("pointerup", event => { if (event.pointerId === pointer && from && !move) start(); });   // a short tap
-    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-      el.addEventListener(type, event => { if (event.pointerId === pointer) free(); });
+  // Mouse, finger and key on one control. sensor is the object that gets the
+  // 1 and the 0: a button, or the touch of a fader; a knob has none. With a
+  // step (-1 or +1) it is the plus or minus of an encoder: that sends the
+  // step, again after 450 ms and then every 100 ms, and never a 0.
+  //
+  // When the page can scroll or is zoomed in, a finger may be a swipe, and a
+  // swipe must operate nothing. pending is then the pointerdown that waits:
+  // a button starts when the finger stays for 300 ms or lets go, a fader when
+  // it moves up or down. Eight pixels any other way and it was a swipe.
+  function bind(el, n, sensor, step, slider) {
+    let pointer, pending, denied, timer;
+    function repeat(delay) {
+      if (send(n, sensor, step || 1) && step && holds.has(end)) timer = setTimeout(repeat, delay, 100);
     }
-    /* Only for a key: a tap with a second finger moves the focus while the first one still holds. */
-    el.addEventListener("blur", () => { if (pointer === null) free(); });
-    el.addEventListener("keydown", event => { if (!event.metaKey && !event.ctrlKey && !event.altKey && key(event)) event.preventDefault(); });
-    el.addEventListener("keyup", event => { if (pointer === null) free(); if (event.key === " ") event.preventDefault(); });
-    for (const type of ["contextmenu", "dragstart"]) el.addEventListener(type, event => event.preventDefault());
-  }
-
-  /* Button: 1 when pressed, 0 when released. turn is the encoder that it belongs to. */
-  button(el, n, o, turn) {
-    const id = n + ":" + o;
-    this.mark(el, n, o, turn);
-    const press = () => {
-      if (!this.hold(id, () => { this.pressed.delete(id); this.emit(n, o, 0); }, el)) return false;
-      this.pressed.set(id, [n, o]);
-      this.emit(n, o, 1);
+    function end() {
+      if (!holds.delete(end)) return;
+      clearTimeout(timer);
+      if (pending) {
+        pending = null;
+        return;
+      }
+      el.removeAttribute("data-held");
+      slider?.finish();
+      if (pressed.delete(repeat)) send(n, sensor, 0);
+    }
+    function start(event) {
+      if (pending) end(); // replace the wait with a real hold, in press order
+      if (slider && !slider.grab(event)) return false;
+      holds.add(end);
+      el.dataset.held = "";
+      if (sensor) {
+        if (!step) pressed.add(repeat);
+        repeat(450);
+      }
       return true;
+    }
+
+    el.onpointerdown = e => {
+      denied = !operating();
+      if (denied || e.button || e.ctrlKey || pointer != null || holds.has(end)) return;
+      if (e.pointerType === "touch" && (visualViewport.scale > 1 ||
+          main.scrollWidth > main.clientWidth || main.scrollHeight > main.clientHeight)) {
+        holds.add(end);
+        pending = e;
+        if (!slider) timer = setTimeout(() => start(e), 300);
+      } else if (!start(e)) return;
+      pointer = e.pointerId;
+      try { el.setPointerCapture(pointer); } catch { /* pointer already gone */ }
     };
-    this.bindHold(el, id, { begin: press });
+    el.onclick = () => { if (denied) refused(); }; // not on down: a swipe is silent
+    el.onpointermove = e => {
+      if (pointer !== e.pointerId || !holds.has(end)) return;
+      if (pending) {
+        const x = Math.abs(e.clientX - pending.clientX), y = Math.abs(e.clientY - pending.clientY);
+        if (Math.max(x, y) < 8) return;
+        if (!slider || x >= y) return end();
+        if (!start(pending)) return;
+      }
+      slider?.move(e);
+    };
+    el.onpointerup = el.onpointercancel = el.onlostpointercapture = e => {
+      if (e.pointerId !== pointer) return;
+      if (pending && !slider && e.type === "pointerup") start(e); // tap
+      pointer = null;
+      end();
+    };
+    el.onkeydown = e => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const delta = { ArrowUp: 8, ArrowDown: -8, ArrowRight: 8, ArrowLeft: -8, PageUp: 64, PageDown: -64 }[e.key];
+      if (slider ? !delta : ![" ", "Enter"].includes(e.key)) return;
+      e.preventDefault();
+      if (pointer != null || (!slider && e.repeat)) return;
+      if (!slider && !operating()) return refused();
+      if (holds.has(end) || start()) slider?.step(delta);
+    };
+    el.onblur = el.onkeyup = e => {
+      if (pointer == null) end(); // only a key: a second finger can move the focus
+      if (e.key === " ") e.preventDefault();
+    };
+    el.oncontextmenu = el.ondragstart = e => e.preventDefault();
   }
 
-  /* Plus or minus of an encoder: one step, repeated while held. */
-  stepper(el, n, o, direction) {
-    const id = `${n}:${o}:${direction}`;
-    const press = () => {
-      let timer = 0;
-      if (!this.hold(id, () => clearTimeout(timer), el)) return false;
-      const step = delay => { if (this.emit(n, o, direction) && this.holds.has(id)) timer = setTimeout(step, delay, 100); };
-      step(450);
-      return true;
-    };
-    this.bindHold(el, id, { begin: press });
-  }
-
-  /* Fader or knob, 0-1023. Dragging is relative: a touch alone changes nothing.
-     While someone holds it, an incoming value does not move it. If the console does not
-     confirm a movement, for example because the user level forbids it, it goes back. */
-  slider(el, n, o, { touch, cap = el, travel, paint, describe }) {
-    const id = n + ":" + o;
-    this.mark(cap, n, touch ?? o);
-    let position, confirmed, held = false, settling = 0, newer = null, unconfirmed = false;
-    let from = null, wanted = null, timer = 0, sentAt = 0;
-
-    const show = value => {
+  // A fader or knob, 0 to 1023. Dragging is relative: a touch alone changes
+  // nothing. It shows where the finger is and sends that at most 20 times a
+  // second, plus the last position on release. A value from the console does
+  // not move it while it is held, nor for 300 ms after: those are echoes of
+  // the way there. Without an answer to the last position the slider goes back
+  // a second after the release: the console may have refused the move.
+  // No Home and End: one key must not open or close a fader at once.
+  function slider(el, n, o, store, paint, travel, touch) {
+    const clamp = v => Math.max(0, Math.min(1023, Math.round(v)));
+    let position, confirmed, held, settling, awaiting, origin, y, height;
+    let timer, sentAt = 0;
+    function show(value) {
       position = value;
-      paint(value);
-      if (value === undefined) { el.removeAttribute("aria-valuenow"); el.setAttribute("aria-valuetext", Axum.t("unknown")); return; }
-      el.setAttribute("aria-valuenow", value);
-      el.setAttribute("aria-valuetext", describe(value));
-    };
-    const settle = () => {
-      clearTimeout(settling); settling = 0;
-      if (newer !== null) show(newer.value);
-      newer = null;
-    };
-    const giveUp = () => {
-      if (unconfirmed && confirmed !== undefined) { this.store.remember(n, o, confirmed); show(confirmed); }
-      unconfirmed = false;
-      settle();
-    };
-    this.store.watch(n, o, raw => {
-      const value = Number.isFinite(raw) ? Math.max(0, Math.min(1023, Math.round(raw))) : undefined;
-      confirmed = value; unconfirmed = false;
-      if (held || settling) newer = { value }; else show(value);
+      const description = paint(value ?? 0);
+      el.ariaValueNow = value ?? null;
+      el.ariaValueText = value == null ? Axum.t("unknown") : description;
+    }
+    store.watch(o, value => {
+      confirmed = Number.isFinite(value) ? clamp(value) : undefined;
+      awaiting = false;
+      if (!held && !settling) show(confirmed);
     });
-
-    const flush = () => {
-      clearTimeout(timer); timer = 0;
-      if (wanted === null) return;
+    function settle() {
+      settling = 0;
+      if (!awaiting) show(confirmed);
+    }
+    function flush() {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
       sentAt = performance.now();
-      if (this.emit(n, o, wanted)) { this.store.remember(n, o, wanted); newer = null; }
-      unconfirmed = true;
-      wanted = null;
-    };
-    const moveTo = value => {
-      value = Math.max(0, Math.min(1023, Math.round(value)));
-      if (value === position) return;
-      show(value);
-      wanted = value;
-      timer ||= setTimeout(flush, Math.max(0, sentAt + Axum.Controls.SEND_MS - performance.now()));
-    };
-    const grab = () => {
-      if (settling) settle();
-      if (position === undefined) return false;
-      const ok = this.hold(id, () => {
-        flush();
-        held = false; from = null;
-        if (touch) { this.pressed.delete(id); this.emit(n, touch, 0); }
-        settling = setTimeout(() => {
-          if (unconfirmed) settling = setTimeout(giveUp, Axum.Controls.CONFIRM_MS - Axum.Controls.SETTLE_MS); else settle();
-        }, Axum.Controls.SETTLE_MS);
-      }, el);
-      if (!ok) return false;
-      held = true;
-      if (touch) { this.pressed.set(id, [n, touch]); this.emit(n, touch, 1); }
-      return true;
-    };
-
-    this.bindHold(el, id, {
-      begin: event => {
-        if (!grab()) return false;
-        from = { y: event.clientY, position, travel: travel() };
+      if (!send(n, o, position)) return; // nothing to wait for
+      store.remember(o, position);
+      awaiting = true;
+    }
+    function moveTo(value) {
+      const next = clamp(value);
+      if (next === position) return;
+      show(next);
+      timer ||= setTimeout(flush, sentAt + 50 - performance.now());
+    }
+    bind(el, n, touch, null, {
+      grab(event) {
+        // Only a key gets here without the right to operate. It must not stop a slider that goes back.
+        if (position != null && !operating()) return refused();
+        if (settling) { clearTimeout(settling); settle(); }
+        if (position == null) return false; // nothing to move from, so nothing to explain
+        held = true;
+        origin = position;
+        y = event?.clientY;
+        height = travel();
         return true;
       },
-      move: event => moveTo(from.position + (from.y - event.clientY) / from.travel * 1023),
-      /* No Home and End on purpose: one key must not close or fully open a fader at once. */
-      key: event => {
-        const step = { ArrowUp: 8, ArrowRight: 8, ArrowDown: -8, ArrowLeft: -8, PageUp: 64, PageDown: -64 }[event.key];
-        if (!step || from) return Boolean(step);
-        if (held || grab()) moveTo(position + step);
-        return true;
+      move: e => moveTo(origin + (y - e.clientY) / height * 1023),
+      step: delta => moveTo(position + delta),
+      finish() {
+        flush();
+        held = false;
+        settling = setTimeout(() => {
+          if (!awaiting) return settle();
+          settling = setTimeout(() => {
+            if (awaiting) store.remember(o, confirmed);
+            awaiting = false;
+            settle();
+          }, 700);
+        }, 300);
       },
     });
   }
+  return { bind, slider, release };
 };
