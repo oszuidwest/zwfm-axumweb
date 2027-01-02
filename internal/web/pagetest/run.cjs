@@ -99,6 +99,17 @@ const label = (o, v, n = 1) => ({ t: "label", n, o, v });
 const FADERS = { n: 1, kind: "fader", title: "Modules 1-4", configured: true, top: 0 };
 
 const parts = {
+  async "A key held on a fader while somebody takes over"(check) {
+    const mock = new Mock([{ t: "panels", v: [FADERS] }, status(), set(1104, 708)], msg => [status({ operating: msg.v })]);
+    const p = await open("", { mock, clock: true }), step = async () => { await p.focus(".fader"); await p.keyboard.down("ArrowUp"); await p.clock.runFor(60); };
+    await p.operate(); await step();   // sent, but the program has already given the console to somebody else
+    mock.send(status({ busy: true }), notice("taken-over")); await p.locator('body[data-mode="view"]').waitFor();
+    await p.keyboard.down("ArrowUp"); await p.keyboard.up("ArrowUp"); await p.clock.runFor(1100);
+    await p.operate(); await step();
+    const moves = mock.sent().filter(([, o]) => o === 1104).map(([, , v]) => v);
+    check("the next step starts at the last reading", same(moves, [716, 716]), moves);
+  },
+
   async "View only, asking to operate"(check) {
     const p = await open();
     check("starts view-only", await p.mode() === "view/ok", await p.mode());
@@ -169,6 +180,8 @@ const parts = {
     await p.press(ENCODER_UP); await p.waitForTimeout(900);
     check("encoder stops repeating when a step cannot be sent", await p.evaluate(() => window.steps) === 1, await p.evaluate(() => window.steps));
     await p.mouse.up();
+    await p.focus(".fader"); await p.keyboard.press("ArrowUp"); await p.keyboard.press("ArrowUp");
+    check("a fader forgets a move that could not be sent", await p.fader(0) === was + 8, [was, await p.fader(0)]);
   },
 
   async "Fader"(check) {
