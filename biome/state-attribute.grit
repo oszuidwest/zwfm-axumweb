@@ -1,0 +1,4 @@
+`$_.classList.$method($...)` as $call where {
+  $method <: not `contains`,
+  register_diagnostic(span = $call, message = "Use an attribute for state.")
+}

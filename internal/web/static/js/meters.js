@@ -37,7 +37,7 @@
       const step = 2.5 * dt;
       p.value = Math.abs(p.target - p.value) <= step ? p.target : p.value + Math.sign(p.target - p.value) * step;
       p.mark.style.transform = `translateX(${(2 - p.value) / 2 * 61}px)`;
-      p.mark.classList.toggle("out", p.value > 1);
+      p.mark.toggleAttribute("data-out", p.value > 1);
     }
     frameId = requestAnimationFrame(draw);
   }
@@ -84,10 +84,10 @@
       const light = place(el("i", "led red", li), 0, 0, 9, 9), text = el("span", "sr", li);
       store.watch(n, METER.redlight(i + 1), v => {
         state[i] = v;
-        light.classList.toggle("on", Boolean(v));
+        light.toggleAttribute("data-on", Boolean(v));
         text.textContent = `${t("redLight")} ${i + 1}${v === undefined ? "" : " " + t(v ? "on" : "off")}`;
         const live = state.some(Boolean);
-        sign.classList.toggle("on", live);
+        sign.toggleAttribute("data-on", live);
         const words = live ? t("onAir") : state.includes(undefined) ? "" : t("notOnAir");   // only when all are known
         if (spoken.textContent !== words) spoken.textContent = words;
       });

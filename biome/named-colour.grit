@@ -1,0 +1,5 @@
+language css;
+or { CssColor(), CssFunction(name = r"(?i)(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)") } as $colour where {
+  $colour <: not within CssQualifiedRule(prelude = ":root, ::backdrop"),
+  register_diagnostic(span = $colour, message = "Name colours in :root and use var().")
+}
