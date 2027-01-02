@@ -44,8 +44,8 @@
           <small translate="no">{{.Email}}</small>
           <small><span data-t="lastLogin"></span> <time datetime="{{.LastLogin.Format $stamp}}"></time></small>
         </p>
-        {{if .Fixed}}<em data-t="fixed"></em>{{else}}
-        {{if .Blocked}}<em class="warn" data-t="blocked"></em>{{end}}
+        {{if .Fixed}}<span class="hint" data-t="fixed"></span>{{else}}
+        {{if .Blocked}}<strong class="error" data-t="blocked"></strong>{{end}}
         <form method="post" action="/manage/people/{{.ID}}/role" id="people/{{.ID}}/role" tabindex="-1" role="group" aria-label="{{.Name}}">
           {{$role := .Role}}{{range $.Roles}}<button name="value" value="{{.}}" aria-pressed="{{eq . $role}}" data-t="role.{{.}}"></button>{{end}}
         </form>
